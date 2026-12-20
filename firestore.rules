@@ -1,0 +1,334 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Core Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(ownerId) {
+      return isVerifiedUser() && request.auth.uid == ownerId;
+    }
+
+    function isValidOptionalUrl(val) {
+      return val is string && val.size() <= 500 && (val == '' || val.matches('^https?://.+'));
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (synchronized verbatim with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'key', 'description', 'status', 'taskSeq', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'key', 'description', 'status', 'taskSeq', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.key is string && data.key.size() >= 2 && data.key.size() <= 10 && data.key.matches('^[A-Z0-9]+$')
+        && data.description is string && data.description.size() <= 1000
+        && data.status in ['active', 'paused', 'archived']
+        && data.taskSeq is number && data.taskSeq >= 0 && data.taskSeq <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgent(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'role', 'description', 'webhookUrl', 'webhookSecret',
+          'apiKeyPrefix', 'apiKeyHash', 'status', 'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'role', 'description', 'webhookUrl', 'webhookSecret',
+          'apiKeyPrefix', 'apiKeyHash', 'status', 'lastSeenAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.role is string && data.role.size() >= 1 && data.role.size() <= 80
+        && data.description is string && data.description.size() <= 500
+        && isValidOptionalUrl(data.webhookUrl)
+        && data.webhookSecret is string && data.webhookSecret.size() >= 16 && data.webhookSecret.size() <= 128
+        && data.apiKeyPrefix is string && data.apiKeyPrefix.size() >= 4 && data.apiKeyPrefix.size() <= 20
+        && data.apiKeyHash is string && data.apiKeyHash.size() == 64 && data.apiKeyHash.matches('^[a-f0-9]{64}$')
+        && data.status in ['active', 'paused']
+        && data.lastSeenAt is string && data.lastSeenAt.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSubtaskItem(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'title', 'done'])
+        && item.keys().hasOnly(['id', 'title', 'done'])
+        && item.id is string && item.id.size() >= 1 && item.id.size() <= 64
+        && item.title is string && item.title.size() >= 1 && item.title.size() <= 160
+        && item.done is bool;
+    }
+
+    function isValidSubtasks(listVal) {
+      return listVal is list
+        && listVal.size() <= 20
+        && (listVal.size() == 0 || isValidSubtaskItem(listVal[0]));
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'ownerId', 'projectId', 'taskKey', 'title', 'description', 'status', 'priority',
+          'assigneeType', 'assigneeId', 'assigneeName', 'progress', 'blocked',
+          'blockerReason', 'dueDate', 'subtasks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'projectId', 'taskKey', 'title', 'description', 'status', 'priority',
+          'assigneeType', 'assigneeId', 'assigneeName', 'progress', 'blocked',
+          'blockerReason', 'dueDate', 'subtasks', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.projectId)
+        && data.taskKey is string && data.taskKey.size() >= 3 && data.taskKey.size() <= 20 && data.taskKey.matches('^[A-Z0-9]+-[0-9]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.description is string && data.description.size() <= 4000
+        && data.status in ['backlog', 'in_progress', 'in_review', 'done']
+        && data.priority in ['low', 'medium', 'high', 'urgent']
+        && data.assigneeType in ['human', 'agent']
+        && isValidId(data.assigneeId)
+        && data.assigneeName is string && data.assigneeName.size() >= 1 && data.assigneeName.size() <= 80
+        && data.progress is number && data.progress >= 0 && data.progress <= 100
+        && data.blocked is bool
+        && data.blockerReason is string && data.blockerReason.size() <= 400
+        && data.dueDate is string && data.dueDate.size() <= 20
+        && isValidSubtasks(data.subtasks)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTaskUpdate(data, parentTaskId) {
+      return data.keys().hasAll([
+          'ownerId', 'taskId', 'authorType', 'authorId', 'authorName',
+          'kind', 'message', 'artifactUrl', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'taskId', 'authorType', 'authorId', 'authorName',
+          'kind', 'message', 'artifactUrl', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.taskId)
+        && data.taskId == parentTaskId
+        && data.authorType in ['human', 'agent']
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.kind in ['comment', 'progress', 'status_change', 'deliverable', 'blocker']
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 2000
+        && isValidOptionalUrl(data.artifactUrl)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidWebhookLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'agentId', 'agentName', 'direction', 'event', 'endpoint',
+          'httpStatus', 'durationMs', 'payloadPreview', 'success', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'agentId', 'agentName', 'direction', 'event', 'endpoint',
+          'httpStatus', 'durationMs', 'payloadPreview', 'success', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.agentId)
+        && data.agentName is string && data.agentName.size() >= 1 && data.agentName.size() <= 80
+        && data.direction in ['outbound', 'inbound']
+        && data.event is string && data.event.size() >= 1 && data.event.size() <= 80
+        && data.endpoint is string && data.endpoint.size() >= 1 && data.endpoint.size() <= 500
+        && data.httpStatus is number && data.httpStatus >= 0 && data.httpStatus <= 599
+        && data.durationMs is number && data.durationMs >= 0 && data.durationMs <= 60000
+        && data.payloadPreview is string && data.payloadPreview.size() <= 2000
+        && data.success is bool
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /projects/{projectId}
+    // -------------------------------------------------------------------------
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && isOwner(existing().ownerId)
+        && existing().status != 'archived'
+        && incoming().ownerId == existing().ownerId
+        && incoming().key == existing().key
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit project metadata or status
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'status', 'updatedAt'])
+          // Action: Increment task sequence counter
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['taskSeq', 'updatedAt'])
+            && incoming().taskSeq == existing().taskSeq + 1
+          )
+        );
+
+      allow delete: if isValidId(projectId) && isOwner(existing().ownerId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /agents/{agentId}
+    // -------------------------------------------------------------------------
+    match /agents/{agentId} {
+      allow get: if isValidId(agentId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(agentId)
+        && isValidAgent(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(agentId)
+        && isValidAgent(incoming())
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit agent configuration
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'description', 'webhookUrl', 'status', 'updatedAt'])
+          // Action: Rotate API key or signing secret
+          || incoming().diff(existing()).affectedKeys().hasOnly(['apiKeyPrefix', 'apiKeyHash', 'webhookSecret', 'updatedAt'])
+          // Action: Record last seen heartbeat from inbound API/webhook
+          || incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenAt', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(agentId) && isOwner(existing().ownerId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /tasks/{taskId}
+    // -------------------------------------------------------------------------
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(taskId)
+        && isValidTask(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().projectId))
+        && get(/databases/$(database)/documents/projects/$(incoming().projectId)).data.ownerId == request.auth.uid;
+
+      allow update: if isVerifiedUser()
+        && isValidId(taskId)
+        && isValidTask(incoming())
+        && isOwner(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().projectId == existing().projectId
+        && incoming().taskKey == existing().taskKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Move across Kanban columns (optionally syncing progress)
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progress', 'updatedAt'])
+          // Action: Update progress or blocker state (human or synced agent update)
+          || incoming().diff(existing()).affectedKeys().hasOnly(['progress', 'status', 'blocked', 'blockerReason', 'updatedAt'])
+          // Action: Update subtasks checklist
+          || incoming().diff(existing()).affectedKeys().hasOnly(['subtasks', 'progress', 'updatedAt'])
+          // Action: Full task detail edit
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'status', 'priority',
+            'assigneeType', 'assigneeId', 'assigneeName',
+            'progress', 'blocked', 'blockerReason', 'dueDate', 'subtasks', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(taskId) && isOwner(existing().ownerId);
+
+      // -----------------------------------------------------------------------
+      // Subcollection: /tasks/{taskId}/updates/{updateId}
+      // -----------------------------------------------------------------------
+      match /updates/{updateId} {
+        allow get: if isValidId(taskId)
+          && isValidId(updateId)
+          && isOwner(existing().ownerId)
+          && exists(/databases/$(database)/documents/tasks/$(taskId))
+          && get(/databases/$(database)/documents/tasks/$(taskId)).data.ownerId == request.auth.uid;
+
+        allow list: if isVerifiedUser()
+          && isValidId(taskId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/tasks/$(taskId))
+          && get(/databases/$(database)/documents/tasks/$(taskId)).data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(taskId)
+          && isValidId(updateId)
+          && isValidTaskUpdate(incoming(), taskId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/tasks/$(taskId))
+          && get(/databases/$(database)/documents/tasks/$(taskId)).data.ownerId == request.auth.uid;
+
+        // Append-only updates
+        allow update: if false;
+
+        allow delete: if isValidId(taskId)
+          && isValidId(updateId)
+          && isOwner(existing().ownerId)
+          && exists(/databases/$(database)/documents/tasks/$(taskId))
+          && get(/databases/$(database)/documents/tasks/$(taskId)).data.ownerId == request.auth.uid;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection: /webhookLogs/{logId}
+    // -------------------------------------------------------------------------
+    match /webhookLogs/{logId} {
+      allow get: if isValidId(logId) && isOwner(existing().ownerId);
+      allow list: if isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidWebhookLog(incoming())
+        && incoming().createdAt == request.time;
+
+      // Append-only delivery audit log
+      allow update: if false;
+
+      allow delete: if isValidId(logId) && isOwner(existing().ownerId);
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "appUrl": "https://relaygrid.relaygrid.workers.dev",
+  "webhookUrl": "https://your-machine.tailnet.ts.net/webhooks/relaygrid",
+  "port": 4100,
+  "bridgeMode": "queue",
+  "webhookSecret": "whsec_...",
+  "apiKey": "rg_live_...",
+  "antigravityModel": "gemini-helium-medium",
+  "autoEnableFunnel": true,
+  "bunPath": "bun",
+  "tailscalePath": "tailscale"
+}
