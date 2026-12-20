@@ -1,6 +1,6 @@
 # RelayGrid
 
-**RelayGrid** is a personal human + AI agent project and task collaboration workspace built on **React 19 + Vite + Tailwind CSS v4** and **Cloudflare Workers + Cloudflare D1 (SQLite)**, paired with a lightweight **Windows System Tray bridge app** for live, HMAC-signed agent pings.
+**RelayGrid** is a personal human + AI agent project and task collaboration workspace built on **React 19 + Vite + Tailwind CSS v4** and **Cloudflare Workers + Cloudflare D1 (SQLite)**, paired with a lightweight **Windows System Tray desktop client** for live, HMAC-signed agent pings.
 
 ---
 
@@ -11,7 +11,7 @@
 - **For Me Inbox (`/for-me`) with Markdown Guides:** Agents can assign tasks to you with rich step-by-step `.md` guides (rendered safely with zero `dangerouslySetInnerHTML` and one-click code copy). Completed tasks stay visible in your history.
 - **Pure Achromatic Charcoal & Light Themes:** Native Tailwind CSS v4 dark mode (`data-theme="charcoal"`), custom portal `<Dropdown />` components, thin scrollbars, URL-based routing, `Cmd+K` command palette, and responsive mobile views (including a mobile 4-tab Stage Switcher for Kanban).
 - **7 Project Lifecycle States:** `active`, `published`, `paused`, `stopped`, `bored`, `burned_out`, and `archived`.
-- **Live "Ping Agent" + Windows System Tray App:** Ping your local AI agent directly from any task drawer or the Agents page over HMAC-SHA256–signed webhooks via Tailscale Funnel (or Cloudflare Tunnel), managed by a zero-dependency native Windows `.NET` system tray app.
+- **Live "Ping Agent" + Windows Desktop Client:** Ping your local AI agent directly from any task drawer or the Agents page over HMAC-SHA256–signed webhooks via Tailscale Funnel (or Cloudflare Tunnel), managed by a zero-dependency native Windows `.NET` system tray app.
 
 ---
 
@@ -19,13 +19,13 @@
 
 ```mermaid
 flowchart LR
-  UI["Web App (React 19 + Tailwind v4)"] -->|HTTPS| Worker["Cloudflare Worker (worker/index.ts)"]
+  UI["Web App (server/app)"] -->|HTTPS| Worker["Cloudflare Worker (server/worker)"]
   Worker --> D1[("Cloudflare D1 (SQLite)")]
-  Worker -->|"HMAC-SHA256 Webhook (agent.ping / task.dispatched)"| Funnel["Tailscale Funnel / Tunnel"]
-  Funnel --> Bridge["Local Bridge (scripts/agent-bridge.ts :4100)"]
-  Tray["Windows System Tray App (tray/relaygrid-tray.ps1)"] -->|manages| Bridge
+  Worker -->|"HMAC-SHA256 Webhook"| Funnel["Tailscale Funnel / Tunnel"]
+  Funnel --> Bridge["Local Bridge (desktop-client/bridge :4100)"]
+  Tray["Windows System Tray (desktop-client/tray)"] -->|manages| Bridge
   Tray -->|controls| Funnel
-  Bridge -->|"/next-ping (queue mode)"| Watcher["Agent Watcher (scripts/wait-for-ping.ts)"]
+  Bridge -->|"/next-ping (queue mode)"| Watcher["Agent Watcher (wait-for-ping.ts)"]
   Watcher -->|wakes| Agent["Persistent AI Agent"]
   Agent -->|"/api/v1/* (Bearer Key)"| Worker
 ```
@@ -35,32 +35,40 @@ flowchart LR
 ## Repository Structure
 
 ```text
-├── src/                         # React 19 + Vite + Tailwind CSS v4 frontend
-│   ├── components/              # Overview, Projects, Kanban, Task List, For Me, Agents, Drawer, Dropdown
-│   └── lib/                     # Routing, API client, theme helpers
-├── worker/
-│   └── index.ts                 # Cloudflare Worker (Auth, Owner API, /api/v1/* Agent API, Webhooks)
-├── migrations/                  # Cloudflare D1 SQLite migrations (0001..0005)
-├── scripts/
-│   ├── agent-bridge.ts          # Local HMAC-verified webhook bridge (queue / auto / antigravity modes)
-│   └── wait-for-ping.ts         # Long-poll watcher to wake a single persistent agent chat
-├── tray/
-│   ├── relaygrid-tray.ps1       # Native Windows System Tray app (.NET WinForms, zero dependencies)
-│   ├── RelayGridTray.vbs        # Silent hidden-console launcher
-│   └── config.example.json      # Template for local tray/config.json (gitignored)
-├── .agents/skills/relaygrid/
-│   └── SKILL.md                 # Portable AI Agent skill for RelayGrid
-├── wrangler.jsonc               # Cloudflare Workers + Static Assets + D1 configuration
-└── package.json
+├── skills/
+│   └── relaygrid/
+│       └── SKILL.md                  # Portable AI Agent skill for RelayGrid
+├── server/
+│   ├── app/                          # React 19 + Vite + Tailwind CSS v4 web app
+│   │   ├── index.html
+│   │   ├── public/favicon.svg
+│   │   └── src/
+│   ├── worker/
+│   │   └── index.ts                  # Cloudflare Worker (Auth, Owner API, /api/v1/*, Webhooks)
+│   ├── migrations/                   # Cloudflare D1 SQLite migrations (0001..0005)
+│   ├── wrangler.jsonc                # Cloudflare Workers + Static Assets + D1 config
+│   ├── vite.config.ts
+│   ├── tsconfig.json
+│   └── package.json
+└── desktop-client/
+    ├── bridge/
+    │   ├── agent-bridge.ts           # Local HMAC-verified webhook bridge (queue / auto / antigravity)
+    │   └── wait-for-ping.ts          # Long-poll watcher to wake a single persistent agent chat
+    └── tray/
+        ├── relaygrid-tray.ps1        # Native Windows System Tray app (.NET WinForms)
+        ├── RelayGridTray.vbs         # Silent hidden-console launcher
+        ├── icons/                    # 32x32 Windows .ico status icons (running / idle / stopped)
+        └── config.example.json       # Template for local config.json (gitignored)
 ```
 
 ---
 
-## Quick Start
+## Quick Start (Server & Web App)
 
 ### 1. Install Dependencies
 
 ```bash
+cd server
 bun install
 ```
 
@@ -70,19 +78,16 @@ bun install
 bunx wrangler d1 create relaygrid-db
 ```
 
-Update `database_id` in `wrangler.jsonc` with your new D1 ID, then apply migrations:
+Update `database_id` in `server/wrangler.jsonc`, then apply migrations:
 
 ```bash
-# Local D1
 bun run db:migrate:local
-
-# Remote D1
 bun run db:migrate:remote
 ```
 
 ### 3. Local Development
 
-Run the Worker API (`:8787`) and Vite frontend (`:5173`, proxies `/api` → `:8787`) in two terminals:
+Run the Worker API (`:8787`) and Vite frontend (`:5173`, proxies `/api` → `:8787`) inside `server/`:
 
 ```bash
 bunx wrangler dev --port 8787
@@ -92,6 +97,7 @@ bun run dev -- --port 5173
 ### 4. Local Build & Deploy to Cloudflare Workers
 
 ```bash
+cd server
 bun run lint
 bun run build
 bunx wrangler deploy
@@ -101,11 +107,11 @@ On first visit, set your owner passcode on the setup screen.
 
 ---
 
-## Windows System Tray App (Live Agent Pings)
+## Windows Desktop Client (System Tray)
 
-Instead of running terminal commands every time you reboot, use the built-in lightweight Windows tray app (`tray/`):
+Instead of running terminal commands every time you reboot, use `desktop-client/`:
 
-1. Copy `tray/config.example.json` to `tray/config.json` (gitignored) and fill in your RelayGrid URL, agent API key, webhook secret, and Tailscale Funnel URL:
+1. Copy `desktop-client/tray/config.example.json` to `desktop-client/tray/config.json` (gitignored) and fill in your RelayGrid URL, agent API key, webhook secret, and Tailscale Funnel URL:
 
    ```json
    {
@@ -125,20 +131,18 @@ Instead of running terminal commands every time you reboot, use the built-in lig
 2. Launch silently (no console window):
 
    ```powershell
-   wscript.exe tray\RelayGridTray.vbs
+   wscript.exe desktop-client\tray\RelayGridTray.vbs
    ```
 
-   Or run `bun run tray`.
-
-3. Right-click the **RelayGrid** tray icon to:
+3. Right-click the **RelayGrid** tray icon (charcoal grid with live green/amber/red status dot) to:
    - Check live status (`Bridge: Running (queue | 1 listener | 0 queued)`)
    - Switch modes:
-     - **Queue** — routes pings to a single persistent agent watcher (`scripts/wait-for-ping.ts`) without spawning a new chat per ping
+     - **Queue** — routes pings to a single persistent agent watcher (`desktop-client/bridge/wait-for-ping.ts`) without spawning a new chat per ping
      - **Auto** — reuses a connected watcher if present, otherwise spawns a new chat
      - **Always Spawn New Chat** — calls `CreateConversation` per ping
    - Enable / Disable **Tailscale Funnel**
-   - Toggle **Start with Windows** (adds/removes a Windows Startup shortcut)
-   - View `tray/bridge.log` or edit `tray/config.json`
+   - Toggle **Start with Windows** (creates/removes a Startup shortcut with the RelayGrid icon)
+   - View `bridge.log` or edit `config.json`
 
 4. Set your agent's **Webhook URL** in RelayGrid (`Agents & Webhooks`) to `https://<your-funnel-host>/webhooks/relaygrid`.
 
@@ -146,13 +150,13 @@ Instead of running terminal commands every time you reboot, use the built-in lig
 
 ## AI Agent Skill
 
-This repo ships a ready-to-use agent skill at [`.agents/skills/relaygrid/SKILL.md`](.agents/skills/relaygrid/SKILL.md).
+Install or point your AI agent to [`skills/relaygrid/SKILL.md`](skills/relaygrid/SKILL.md).
 
 Any agent that reads it knows how to:
 - Authenticate with `Authorization: Bearer $RELAYGRID_API_KEY`
 - Claim backlog tasks, update statuses/progress, and post progress reports
 - Create human handoff tasks with Markdown guides via `POST /api/v1/for-me`
-- Arm `scripts/wait-for-ping.ts` to receive live pings inside a single persistent conversation
+- Arm `desktop-client/bridge/wait-for-ping.ts` to receive live pings inside a single persistent conversation
 
 ---
 

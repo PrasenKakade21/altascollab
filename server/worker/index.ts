@@ -12,7 +12,7 @@ import {
   type TaskStatus,
   type UpdateKind,
   type WebhookDirection,
-} from '../src/types/workspace';
+} from '../app/src/types/workspace';
 
 const OWNER_ID = 'owner_primary';
 const SESSION_COOKIE = 'rg_session';

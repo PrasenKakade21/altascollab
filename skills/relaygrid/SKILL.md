@@ -98,7 +98,7 @@ curl -sS -X POST "$RELAYGRID_API_URL/api/v1/for-me" \
 When the local RelayGrid Bridge (or Windows System Tray app) is running in `queue` mode on `http://127.0.0.1:4100`, run the long-poll watcher in the background to receive pings in the current conversation without spawning a new chat per ping:
 
 ```bash
-RELAYGRID_WEBHOOK_SECRET="$RELAYGRID_WEBHOOK_SECRET" bun run scripts/wait-for-ping.ts
+RELAYGRID_WEBHOOK_SECRET="$RELAYGRID_WEBHOOK_SECRET" bun run desktop-client/bridge/wait-for-ping.ts
 ```
 
-When the command exits with code `0`, read the ping payload from stdout, execute or acknowledge the user's instruction, and immediately re-run `scripts/wait-for-ping.ts` in the background to stay ready for the next ping.
+When the command exits with code `0`, read the ping payload from stdout, execute or acknowledge the user's instruction, and immediately re-run `desktop-client/bridge/wait-for-ping.ts` in the background to stay ready for the next ping.

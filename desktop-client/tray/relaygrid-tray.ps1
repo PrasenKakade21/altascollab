@@ -12,7 +12,9 @@ if (-not $createdNew) {
 }
 
 $TrayDir     = Split-Path -Parent $MyInvocation.MyCommand.Path
-$ProjectDir  = Split-Path -Parent $TrayDir
+$ClientDir   = Split-Path -Parent $TrayDir
+$ProjectDir  = Split-Path -Parent $ClientDir
+$IconsDir    = Join-Path $TrayDir "icons"
 $ConfigPath  = Join-Path $TrayDir "config.json"
 $LogPath     = Join-Path $TrayDir "bridge.log"
 $VbsPath     = Join-Path $TrayDir "RelayGridTray.vbs"
@@ -39,47 +41,22 @@ function Write-TrayLog([string]$msg) {
     Add-Content -Path $LogPath -Value "[$ts] [tray] $msg" -ErrorAction SilentlyContinue
 }
 
-# Build crisp 16x16 programmatic tray icon (pure charcoal tile + geometric grid + status dot)
-function New-RelayGridIcon([string]$state) {
-    $bmp = New-Object System.Drawing.Bitmap(16, 16)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.Clear([System.Drawing.Color]::Transparent)
-
-    # Charcoal background square
-    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 22, 22, 22))
-    $borderPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 72, 72, 72), 1)
-    $g.FillRectangle($bgBrush, 1, 1, 14, 14)
-    $g.DrawRectangle($borderPen, 1, 1, 13, 13)
-
-    # Minimal white 2x2 grid mark
-    $white = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 240, 240, 240))
-    $g.FillRectangle($white, 3, 3, 4, 4)
-    $g.FillRectangle($white, 9, 3, 4, 4)
-    $g.FillRectangle($white, 3, 9, 4, 4)
-
-    # Status dot in bottom-right cell
-    $dotColor = switch ($state) {
-        "running" { [System.Drawing.Color]::FromArgb(255, 34, 197, 94) }   # green
-        "idle"    { [System.Drawing.Color]::FromArgb(255, 245, 158, 11) }  # amber
-        default   { [System.Drawing.Color]::FromArgb(255, 239, 68, 68) }   # red
+# Load real 32x32 .ico files (reliable on Windows 10/11 HiDPI, never GC-invalidated)
+function Get-RelayGridIcon([string]$state) {
+    $icoFile = Join-Path $IconsDir "relaygrid-$state.ico"
+    if (Test-Path $icoFile) {
+        return New-Object System.Drawing.Icon($icoFile)
     }
-    $dotBrush = New-Object System.Drawing.SolidBrush($dotColor)
-    $g.FillEllipse($dotBrush, 8, 8, 6, 6)
-
-    $hIcon = $bmp.GetHicon()
-    $icon = [System.Drawing.Icon]::FromHandle($hIcon)
-    $g.Dispose()
-    $bgBrush.Dispose()
-    $borderPen.Dispose()
-    $white.Dispose()
-    $dotBrush.Dispose()
-    return $icon
+    $fallback = Join-Path $IconsDir "relaygrid.ico"
+    if (Test-Path $fallback) {
+        return New-Object System.Drawing.Icon($fallback)
+    }
+    return [System.Drawing.SystemIcons]::Application
 }
 
-$iconRunning = New-RelayGridIcon "running"
-$iconIdle    = New-RelayGridIcon "idle"
-$iconStopped = New-RelayGridIcon "stopped"
+$iconRunning = Get-RelayGridIcon "running"
+$iconIdle    = Get-RelayGridIcon "idle"
+$iconStopped = Get-RelayGridIcon "stopped"
 
 # Create NotifyIcon
 $notify = New-Object System.Windows.Forms.NotifyIcon
@@ -115,7 +92,7 @@ function Start-Bridge {
         if ($cmd) { $bunExe = $cmd.Source } else { $bunExe = "bun.exe" }
     }
 
-    $bridgeScript = Join-Path $ProjectDir "scripts\agent-bridge.ts"
+    $bridgeScript = Join-Path $ClientDir "bridge\agent-bridge.ts"
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $bunExe
     $psi.Arguments = "run `"$bridgeScript`""
@@ -181,7 +158,8 @@ function Set-StartupShortcut([bool]$enable) {
         $sc = $wsh.CreateShortcut($StartupLnk)
         $sc.TargetPath = "wscript.exe"
         $sc.Arguments = "`"$VbsPath`""
-        $sc.WorkingDirectory = $ProjectDir
+        $sc.WorkingDirectory = $ClientDir
+        $sc.IconLocation = (Join-Path $IconsDir "relaygrid.ico")
         $sc.Description = "RelayGrid Local Agent Bridge"
         $sc.Save()
     } else {

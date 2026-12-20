@@ -1,12 +1,9 @@
 node_modules/
-build/
 dist/
+build/
 coverage/
+.wrangler/
 .DS_Store
 *.log
 .env*
-!.env.example
-.wrangler/
-.aistudio/
-firebase-applet-config.json
-tray/config.json
+desktop-client/tray/config.json
