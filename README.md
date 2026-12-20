@@ -1,6 +1,6 @@
-# RelayGrid
+# Relaid
 
-**RelayGrid** is a personal human + AI agent project and task collaboration workspace built on **React 19 + Vite + Tailwind CSS v4** and **Cloudflare Workers + Cloudflare D1 (SQLite)**, paired with a lightweight **Windows System Tray desktop client** for live, HMAC-signed agent pings.
+**Relaid** is a personal human + AI agent project and task collaboration workspace built on **React 19 + Vite + Tailwind CSS v4** and **Cloudflare Workers + Cloudflare D1 (SQLite)**, paired with a lightweight **Windows System Tray desktop client** for live, HMAC-signed agent pings.
 
 ---
 
@@ -36,8 +36,8 @@ flowchart LR
 
 ```text
 ├── skills/
-│   └── relaygrid/
-│       └── SKILL.md                  # Portable AI Agent skill for RelayGrid
+│   └── relaid/
+│       └── SKILL.md                  # Portable AI Agent skill for Relaid
 ├── server/
 │   ├── app/                          # React 19 + Vite + Tailwind CSS v4 web app
 │   │   ├── index.html
@@ -111,11 +111,11 @@ On first visit, set your owner passcode on the setup screen.
 
 Instead of running terminal commands every time you reboot, use `desktop-client/`:
 
-1. Copy `desktop-client/tray/config.example.json` to `desktop-client/tray/config.json` (gitignored) and fill in your RelayGrid URL, agent API key, webhook secret, and Tailscale Funnel URL:
+1. Copy `desktop-client/tray/config.example.json` to `desktop-client/tray/config.json` (gitignored) and fill in your Relaid URL, agent API key, webhook secret, and Tailscale Funnel URL:
 
    ```json
    {
-     "appUrl": "https://your-relaygrid.workers.dev",
+     "appUrl": "https://your-relaid.workers.dev",
      "webhookUrl": "https://your-machine.tailnet.ts.net/webhooks/relaygrid",
      "port": 4100,
      "bridgeMode": "queue",
@@ -134,23 +134,23 @@ Instead of running terminal commands every time you reboot, use `desktop-client/
    wscript.exe desktop-client\tray\RelayGridTray.vbs
    ```
 
-3. Right-click the **RelayGrid** tray icon (charcoal grid with live green/amber/red status dot) to:
+3. Right-click the **Relaid** tray icon (charcoal grid with live green/amber/red status dot) to:
    - Check live status (`Bridge: Running (queue | 1 listener | 0 queued)`)
    - Switch modes:
      - **Queue** — routes pings to a single persistent agent watcher (`desktop-client/bridge/wait-for-ping.ts`) without spawning a new chat per ping
      - **Auto** — reuses a connected watcher if present, otherwise spawns a new chat
      - **Always Spawn New Chat** — calls `CreateConversation` per ping
    - Enable / Disable **Tailscale Funnel**
-   - Toggle **Start with Windows** (creates/removes a Startup shortcut with the RelayGrid icon)
+   - Toggle **Start with Windows** (creates/removes a Startup shortcut with the Relaid icon)
    - View `bridge.log` or edit `config.json`
 
-4. Set your agent's **Webhook URL** in RelayGrid (`Agents & Webhooks`) to `https://<your-funnel-host>/webhooks/relaygrid`.
+4. Set your agent's **Webhook URL** in Relaid (`Agents & Webhooks`) to `https://<your-funnel-host>/webhooks/relaygrid`.
 
 ---
 
 ## AI Agent Skill
 
-Install or point your AI agent to [`skills/relaygrid/SKILL.md`](skills/relaygrid/SKILL.md).
+Install or point your AI agent to [`skills/relaid/SKILL.md`](skills/relaid/SKILL.md).
 
 Any agent that reads it knows how to:
 - Authenticate with `Authorization: Bearer $RELAYGRID_API_KEY`

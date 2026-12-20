@@ -263,7 +263,7 @@ export function TaskDetailDrawer({
       '## Subtasks',
       subtasksMarkdown,
       '',
-      '## Update This Task via RelayGrid API',
+      '## Update This Task via Relaid API',
       ...(promptAgent ? [`- **Agent:** ${promptAgent.name} (\`${promptAgent.id}\`)`] : []),
       `- **Auth Header:** \`Authorization: Bearer ${promptApiKey}\``,
       '```bash',

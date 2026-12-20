@@ -173,9 +173,9 @@ export function AgentsWebhooksView({
     const sampleTaskKey = selectedDocTask?.taskKey || 'CORE-1';
 
     return [
-      `# RelayGrid AI Agent Integration Instructions`,
+      `# Relaid AI Agent Integration Instructions`,
       ``,
-      `You are connected to **RelayGrid** with **full unrestricted workspace access** via \`/api/v1/*\`.`,
+      `You are connected to **Relaid** with **full unrestricted workspace access** via \`/api/v1/*\`.`,
       ``,
       `## Connection & Auth`,
       `- **Base URL:** \`${originUrl}\``,
@@ -339,7 +339,7 @@ export function AgentsWebhooksView({
     setTestingAgentId(agent.id);
     try {
       const res = await dispatchAgentWebhook(user, agent, 'webhook.ping', {
-        message: 'RelayGrid connectivity verification ping',
+        message: 'Relaid connectivity verification ping',
         agentId: agent.id,
         workspaceTasksCount: tasks.length,
       });
@@ -374,7 +374,7 @@ export function AgentsWebhooksView({
     setSendingPing(true);
     try {
       const res = await dispatchAgentWebhook(user, pingAgent, 'agent.ping', {
-        message: pingMessage.trim() || (selectedTask ? `Please work on ${selectedTask.taskKey}` : 'Ping from RelayGrid'),
+        message: pingMessage.trim() || (selectedTask ? `Please work on ${selectedTask.taskKey}` : 'Ping from Relaid'),
         ...(selectedTask
           ? {
               taskId: selectedTask.id,

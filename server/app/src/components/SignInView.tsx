@@ -70,7 +70,7 @@ export function SignInView({
             <rect x="17.5" y="17.5" width="8.5" height="8.5" rx="2" fill="#F5F5F5" />
             <path d="M14.5 10.25H17.5M21.75 14.5V17.5M14.5 21.75H17.5" stroke="#60A5FA" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
-          RelayGrid
+          Relaid
         </span>
         <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-600 dark:text-neutral-400">
           <span className="whitespace-nowrap shrink-0">Projects & Kanban</span>
@@ -120,7 +120,7 @@ export function SignInView({
           >
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-neutral-100">
-                {initialized ? 'Sign in to RelayGrid' : 'Initialize Your Private Workspace'}
+                {initialized ? 'Sign in to Relaid' : 'Initialize Your Private Workspace'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-neutral-400 mt-0.5">
                 {initialized

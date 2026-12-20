@@ -275,7 +275,7 @@ function WorkspaceApp() {
 
   // Update document title dynamically
   useEffect(() => {
-    const base = 'RelayGrid';
+    const base = 'Relaid';
     if (selectedTask) {
       document.title = `${selectedTask.taskKey} · ${base}`;
     } else if (activeView === 'agents') {
@@ -457,7 +457,7 @@ function WorkspaceApp() {
       const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 10);
       a.href = url;
-      a.download = `relaygrid-backup-${stamp}.json`;
+      a.download = `relaid-backup-${stamp}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -598,7 +598,7 @@ function WorkspaceApp() {
             <rect x="17.5" y="17.5" width="8.5" height="8.5" rx="2" fill="#F5F5F5" />
             <path d="M14.5 10.25H17.5M21.75 14.5V17.5M14.5 21.75H17.5" stroke="#60A5FA" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
-          RelayGrid
+          Relaid
         </span>
         <button
           type="button"
