@@ -3,8 +3,16 @@
  * prints it cleanly to stdout, and exits 0 so the hosting Antigravity
  * conversation wakes up automatically without spawning a new agent.
  */
-const PORT = Number(process.env.BRIDGE_PORT || 4100);
-const SECRET = process.env.RELAYGRID_WEBHOOK_SECRET || '';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+let cfg: { port?: number; webhookSecret?: string } = {};
+try {
+  cfg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../tray/config.json'), 'utf8'));
+} catch {}
+
+const PORT = Number(process.env.BRIDGE_PORT || cfg.port || 4100);
+const SECRET = process.env.RELAYGRID_WEBHOOK_SECRET || cfg.webhookSecret || '';
 const URL = `http://127.0.0.1:${PORT}/next-ping`;
 
 async function main() {
