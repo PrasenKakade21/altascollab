@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 
 const PORT = Number(process.env.BRIDGE_PORT || 4100);
 const SECRET = process.env.RELAYGRID_WEBHOOK_SECRET || '';
-const API_URL = process.env.RELAYGRID_API_URL || 'https://relaygrid.relaygrid.workers.dev';
+const API_URL = process.env.RELAYGRID_API_URL || 'https://altascollab.relaygrid.workers.dev';
 const BRIDGE_MODE = (process.env.BRIDGE_MODE || 'auto').toLowerCase(); // 'queue' | 'antigravity' | 'auto'
 const MAX_BODY = 1024 * 1024;
 
