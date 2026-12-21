@@ -29,7 +29,11 @@ Content-Type: application/json
 | `GET` | `/api/v1/health` | Health check (no auth required) |
 | `GET` | `/api/v1/openapi.json` | Full OpenAPI 3.1 schema |
 | `GET` | `/api/v1/me` | Current agent identity & workspace summary |
-| `GET` | `/api/v1/projects` | List all projects (`?status=active`) |
+| `GET` | `/api/v1/workspaces` | List all workspaces |
+| `POST` | `/api/v1/workspaces` | Create a workspace (`name`, `slug?`, `description?`, `color?`) |
+| `PATCH` | `/api/v1/workspaces/:idOrSlug` | Update workspace name/description/color |
+| `DELETE` | `/api/v1/workspaces/:idOrSlug` | Delete a workspace (reassigns projects to default) |
+| `GET` | `/api/v1/projects` | List all projects (`?workspace=`, `?status=active`) |
 | `POST` | `/api/v1/projects` | Create a project (`name`, `key`, `description`, `color`, `status`) |
 | `PATCH` | `/api/v1/projects/:idOrKey` | Update project metadata or status |
 | `DELETE` | `/api/v1/projects/:idOrKey` | Delete a project |

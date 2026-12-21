@@ -1,26 +1,39 @@
 import { useState, type FormEvent } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { Dropdown } from './Dropdown';
-import { LIMITS, PROJECT_STATUSES, type Project, type ProjectStatus } from '../types/workspace';
+import { LIMITS, PROJECT_STATUSES, type Project, type ProjectStatus, type Workspace } from '../types/workspace';
 
 interface ProjectModalProps {
   project?: Project | null;
+  workspaces?: Workspace[];
+  defaultWorkspaceId?: string;
   onClose: () => void;
   onSubmit: (data: {
     name: string;
     key: string;
     description: string;
     status: ProjectStatus;
+    workspaceId?: string;
   }) => Promise<void>;
   onDelete?: (projectId: string) => Promise<void>;
 }
 
-export function ProjectModal({ project, onClose, onSubmit, onDelete }: ProjectModalProps) {
+export function ProjectModal({
+  project,
+  workspaces = [],
+  defaultWorkspaceId,
+  onClose,
+  onSubmit,
+  onDelete,
+}: ProjectModalProps) {
   const isEditing = Boolean(project);
   const [name, setName] = useState(project?.name || '');
   const [key, setKey] = useState(project?.key || '');
   const [description, setDescription] = useState(project?.description || '');
   const [status, setStatus] = useState<ProjectStatus>(project?.status || 'active');
+  const [workspaceId, setWorkspaceId] = useState<string>(
+    project?.workspaceId || defaultWorkspaceId || workspaces.find((w) => w.isDefault)?.id || workspaces[0]?.id || ''
+  );
   const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -44,7 +57,7 @@ export function ProjectModal({ project, onClose, onSubmit, onDelete }: ProjectMo
     setError('');
     setSubmitting(true);
     try {
-      await onSubmit({ name, key, description, status });
+      await onSubmit({ name, key, description, status, workspaceId: workspaceId || undefined });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save project.');
@@ -137,6 +150,26 @@ export function ProjectModal({ project, onClose, onSubmit, onDelete }: ProjectMo
               className="w-full px-3 py-2 text-sm bg-white dark:bg-neutral-800 border border-slate-300 dark:border-neutral-700 rounded-md text-slate-900 dark:text-neutral-100 placeholder:text-slate-400 dark:placeholder:text-neutral-500 focus:outline-none focus:border-blue-500"
             />
           </div>
+
+          {workspaces.length > 0 && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-neutral-300 mb-1.5">
+                Workspace
+              </label>
+              <Dropdown
+                value={workspaceId}
+                size="sm"
+                className="w-full"
+                ariaLabel="Workspace"
+                onChange={(v) => setWorkspaceId(v)}
+                options={workspaces.map((ws) => ({
+                  value: ws.id,
+                  label: ws.name,
+                  dotColor: ws.color,
+                }))}
+              />
+            </div>
+          )}
 
           {isEditing && (
             <div>

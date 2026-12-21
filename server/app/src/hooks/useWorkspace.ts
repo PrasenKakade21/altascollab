@@ -11,6 +11,7 @@ import type {
   Project,
   Task,
   WebhookLog,
+  Workspace,
   WorkspaceUser,
 } from '../types/workspace';
 
@@ -25,6 +26,7 @@ export function useWorkspace() {
   const [initialized, setInitialized] = useState(true);
   const [authReady, setAuthReady] = useState(false);
 
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -54,6 +56,7 @@ export function useWorkspace() {
       setInitialized(state.initialized);
       setUser(state.authenticated ? state.user : null);
       if (!state.authenticated) {
+        setWorkspaces([]);
         setProjects([]);
         setAgents([]);
         setTasks([]);
@@ -83,6 +86,7 @@ export function useWorkspace() {
 
       if (snapshotResult.status === 'fulfilled') {
         const snap = snapshotResult.value;
+        setWorkspaces(Array.isArray(snap.workspaces) ? snap.workspaces : []);
         setProjects(snap.projects);
         setAgents(snap.agents);
         setTasks(snap.tasks);
@@ -111,6 +115,7 @@ export function useWorkspace() {
       await logoutWorkspaceOwner();
     } finally {
       setUser(null);
+      setWorkspaces([]);
       setProjects([]);
       setAgents([]);
       setTasks([]);
@@ -155,6 +160,7 @@ export function useWorkspace() {
     user,
     initialized,
     authReady,
+    workspaces,
     projects,
     agents,
     tasks,

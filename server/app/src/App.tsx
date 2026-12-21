@@ -26,6 +26,8 @@ import { KanbanBoardView } from './components/KanbanBoardView';
 import { TaskListView } from './components/TaskListView';
 import { AgentsWebhooksView } from './components/AgentsWebhooksView';
 import { ProjectModal } from './components/ProjectModal';
+import { WorkspaceModal } from './components/WorkspaceModal';
+import { Dropdown } from './components/Dropdown';
 import { NewTaskModal } from './components/NewTaskModal';
 import { TaskDetailDrawer } from './components/TaskDetailDrawer';
 import { CommandPalette } from './components/CommandPalette';
@@ -33,12 +35,15 @@ import {
   addTaskUpdate,
   createProject,
   createTask,
+  createWorkspace,
   deleteProject,
+  deleteWorkspace,
   dispatchAgentWebhook,
   exportWorkspaceBackup,
   moveTaskStatus,
   seedSampleWorkspace,
   updateProject,
+  updateWorkspace,
 } from './services/workspaceService';
 import {
   buildRouteUrl,
@@ -54,11 +59,22 @@ import type {
   Task,
   TaskPriority,
   TaskStatus,
+  Workspace,
 } from './types/workspace';
 
 type ThemeMode = 'light' | 'charcoal';
 
 const THEME_STORAGE_KEY = 'relaygrid_theme';
+const WORKSPACE_STORAGE_KEY = 'altascollab_workspace';
+
+function readInitialWorkspaceId(): string {
+  if (typeof window === 'undefined') return 'all';
+  try {
+    return window.localStorage.getItem(WORKSPACE_STORAGE_KEY) || 'all';
+  } catch {
+    return 'all';
+  }
+}
 
 function readInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
@@ -91,6 +107,7 @@ function WorkspaceApp() {
     user,
     initialized,
     authReady,
+    workspaces,
     projects,
     agents,
     tasks,
@@ -119,6 +136,7 @@ function WorkspaceApp() {
   const [activeView, setActiveView] = useState<ActiveView>(initialRoute.view);
   const [agentsTab, setAgentsTab] = useState<AgentsTab>(initialRoute.agentsTab);
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>(readInitialWorkspaceId);
   const [selectedProjectId, setSelectedProjectId] = useState<string>('all');
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -132,6 +150,11 @@ function WorkspaceApp() {
   const [projectModalState, setProjectModalState] = useState<{
     open: boolean;
     editing: Project | null;
+  }>({ open: false, editing: null });
+
+  const [workspaceModalState, setWorkspaceModalState] = useState<{
+    open: boolean;
+    editing: Workspace | null;
   }>({ open: false, editing: null });
 
   const [newTaskModalState, setNewTaskModalState] = useState<{
@@ -154,9 +177,64 @@ function WorkspaceApp() {
     setTheme((prev) => (prev === 'charcoal' ? 'light' : 'charcoal'));
   }, []);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, activeWorkspaceId);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [activeWorkspaceId]);
+
+  useEffect(() => {
+    if (
+      activeWorkspaceId !== 'all' &&
+      workspaces.length > 0 &&
+      !workspaces.some((w) => w.id === activeWorkspaceId)
+    ) {
+      setActiveWorkspaceId(workspaces.find((w) => w.isDefault)?.id || workspaces[0].id);
+    }
+  }, [workspaces, activeWorkspaceId]);
+
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === activeWorkspaceId) || null,
+    [workspaces, activeWorkspaceId]
+  );
+
+  const scopedProjects = useMemo(
+    () =>
+      activeWorkspaceId === 'all'
+        ? projects
+        : projects.filter((p) => p.workspaceId === activeWorkspaceId),
+    [projects, activeWorkspaceId]
+  );
+
+  const scopedTasks = useMemo(() => {
+    if (activeWorkspaceId === 'all') return tasks;
+    const ids = new Set(scopedProjects.map((p) => p.id));
+    return tasks.filter((t) => ids.has(t.projectId));
+  }, [tasks, scopedProjects, activeWorkspaceId]);
+
+  const scopedAgents = useMemo(
+    () =>
+      activeWorkspaceId === 'all'
+        ? agents
+        : agents.filter(
+            (a) =>
+              !a.allowedWorkspaceIds?.length ||
+              a.allowedWorkspaceIds.includes(activeWorkspaceId)
+          ),
+    [agents, activeWorkspaceId]
+  );
+
+  const scopedWebhookLogs = useMemo(() => {
+    if (activeWorkspaceId === 'all') return webhookLogs;
+    const ids = new Set(scopedAgents.map((a) => a.id));
+    return webhookLogs.filter((l) => ids.has(l.agentId));
+  }, [webhookLogs, scopedAgents, activeWorkspaceId]);
+
   const activeProject = useMemo(
-    () => projects.find((p) => p.id === selectedProjectId) || null,
-    [projects, selectedProjectId]
+    () => scopedProjects.find((p) => p.id === selectedProjectId) || null,
+    [scopedProjects, selectedProjectId]
   );
 
   const selectedTask = useMemo(
@@ -405,17 +483,48 @@ function WorkspaceApp() {
 
   const ownerName = user.displayName || user.email?.split('@')[0] || 'Workspace Owner';
 
+  const handleSaveWorkspace = async (data: {
+    name: string;
+    description: string;
+    color: string;
+  }) => {
+    if (workspaceModalState.editing) {
+      await updateWorkspace(workspaceModalState.editing.id, data);
+      await refreshWorkspace(true);
+      pushToast(`Updated workspace "${data.name}"`, 'success');
+    } else {
+      const res = await createWorkspace(data);
+      await refreshWorkspace(true);
+      setActiveWorkspaceId(res.workspaceId);
+      setSelectedProjectId('all');
+      pushToast(`Created workspace "${data.name}"`, 'success');
+    }
+  };
+
+  const handleDeleteWorkspace = async (workspaceId: string) => {
+    const target = workspaces.find((w) => w.id === workspaceId);
+    await deleteWorkspace(workspaceId);
+    if (activeWorkspaceId === workspaceId) {
+      setActiveWorkspaceId('all');
+    }
+    setSelectedProjectId('all');
+    await refreshWorkspace(true);
+    pushToast(`Deleted workspace "${target?.name || 'Workspace'}"`, 'success');
+  };
+
   const handleSaveProject = async (data: {
     name: string;
     key: string;
     description: string;
     status: ProjectStatus;
+    workspaceId?: string;
   }) => {
     if (projectModalState.editing) {
       await updateProject(projectModalState.editing.id, {
         name: data.name,
         description: data.description,
         status: data.status,
+        workspaceId: data.workspaceId,
       });
       await refreshWorkspace(true);
       pushToast(`Updated project "${data.name}"`, 'success');
@@ -424,6 +533,7 @@ function WorkspaceApp() {
         name: data.name,
         key: data.key,
         description: data.description,
+        workspaceId: data.workspaceId,
       });
       await refreshWorkspace(true);
       setSelectedProjectId(newId);
@@ -562,7 +672,7 @@ function WorkspaceApp() {
     }
   };
 
-  const forMeOpenCount = tasks.filter(
+  const forMeOpenCount = scopedTasks.filter(
     (t) => t.assigneeType === 'human' && t.status !== 'done'
   ).length;
 
@@ -608,6 +718,55 @@ function WorkspaceApp() {
         >
           <X className="w-4 h-4" />
         </button>
+      </div>
+
+      {/* Workspace Switcher */}
+      <div className="shrink-0 px-3 pt-3 pb-2 border-b border-slate-200 dark:border-neutral-800">
+        <div className="flex items-center gap-1.5">
+          <Dropdown
+            value={activeWorkspaceId}
+            size="xs"
+            className="flex-1 min-w-0"
+            ariaLabel="Active Workspace"
+            onChange={(val) => {
+              setActiveWorkspaceId(val);
+              setSelectedProjectId('all');
+            }}
+            options={[
+              {
+                value: 'all',
+                label: 'All Workspaces',
+                meta: String(projects.length),
+              },
+              ...workspaces.map((ws) => ({
+                value: ws.id,
+                label: ws.name,
+                dotColor: ws.color,
+                meta: String(projects.filter((p) => p.workspaceId === ws.id).length),
+              })),
+            ]}
+          />
+          {activeWorkspace && (
+            <button
+              type="button"
+              onClick={() => setWorkspaceModalState({ open: true, editing: activeWorkspace })}
+              title={`Edit ${activeWorkspace.name}`}
+              aria-label={`Edit ${activeWorkspace.name}`}
+              className="p-1.5 text-slate-400 hover:text-slate-800 dark:text-neutral-500 dark:hover:text-neutral-200 border border-slate-200 dark:border-neutral-700 rounded-md transition-colors cursor-pointer shrink-0"
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setWorkspaceModalState({ open: true, editing: null })}
+            title="New workspace"
+            aria-label="New workspace"
+            className="p-1.5 text-slate-400 hover:text-blue-600 dark:text-neutral-500 dark:hover:text-neutral-200 border border-slate-200 dark:border-neutral-700 rounded-md transition-colors cursor-pointer shrink-0"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        </div>
       </div>
 
       {/* Locked Primary Navigation */}
@@ -692,11 +851,11 @@ function WorkspaceApp() {
               }`}
             >
               <span className="truncate">All Projects</span>
-              <span className="font-mono tabular-nums text-slate-400 dark:text-neutral-500">{tasks.length}</span>
+              <span className="font-mono tabular-nums text-slate-400 dark:text-neutral-500">{scopedTasks.length}</span>
             </button>
 
-            {projects.map((prj) => {
-              const count = tasks.filter((t) => t.projectId === prj.id).length;
+            {scopedProjects.map((prj) => {
+              const count = scopedTasks.filter((t) => t.projectId === prj.id).length;
               const isSelected = selectedProjectId === prj.id;
               return (
                 <div
@@ -1080,10 +1239,10 @@ function WorkspaceApp() {
             <>
               {activeView === 'overview' && (
                 <OverviewView
-                  projects={projects}
-                  tasks={tasks}
-                  agents={agents}
-                  webhookLogs={webhookLogs}
+                  projects={scopedProjects}
+                  tasks={scopedTasks}
+                  agents={scopedAgents}
+                  webhookLogs={scopedWebhookLogs}
                   activity={activity}
                   selectedProjectId={selectedProjectId}
                   onSelectProjectAndBoard={(projectId) => {
@@ -1106,8 +1265,8 @@ function WorkspaceApp() {
 
               {activeView === 'for_me' && (
                 <ForMeView
-                  projects={projects}
-                  tasks={tasks}
+                  projects={scopedProjects}
+                  tasks={scopedTasks}
                   selectedProjectId={selectedProjectId}
                   onSelectProject={setSelectedProjectId}
                   onMoveTask={handleMoveTask}
@@ -1120,8 +1279,8 @@ function WorkspaceApp() {
 
               {activeView === 'projects' && (
                 <ProjectsView
-                  projects={projects}
-                  tasks={tasks}
+                  projects={scopedProjects}
+                  tasks={scopedTasks}
                   onOpenProjectBoard={(projectId) => {
                     setSelectedProjectId(projectId);
                     setActiveView('board');
@@ -1141,15 +1300,15 @@ function WorkspaceApp() {
 
               {activeView === 'board' && (
                 <KanbanBoardView
-                  projects={projects}
-                  tasks={tasks}
-                  agents={agents}
+                  projects={scopedProjects}
+                  tasks={scopedTasks}
+                  agents={scopedAgents}
                   selectedProjectId={selectedProjectId}
                   onSelectProject={setSelectedProjectId}
                   onMoveTask={handleMoveTask}
                   onOpenTask={(taskId) => setSelectedTaskId(taskId)}
                   onOpenNewTask={(defaultStatus = 'backlog') => {
-                    if (projects.filter((p) => p.status !== 'archived').length === 0) {
+                    if (scopedProjects.filter((p) => p.status !== 'archived').length === 0) {
                       setProjectModalState({ open: true, editing: null });
                     } else {
                       setNewTaskModalState({ open: true, defaultStatus });
@@ -1160,15 +1319,15 @@ function WorkspaceApp() {
 
               {activeView === 'list' && (
                 <TaskListView
-                  projects={projects}
-                  tasks={tasks}
-                  agents={agents}
+                  projects={scopedProjects}
+                  tasks={scopedTasks}
+                  agents={scopedAgents}
                   selectedProjectId={selectedProjectId}
                   onSelectProject={setSelectedProjectId}
                   onMoveTask={handleMoveTask}
                   onOpenTask={(taskId) => setSelectedTaskId(taskId)}
                   onOpenNewTask={() => {
-                    if (projects.filter((p) => p.status !== 'archived').length === 0) {
+                    if (scopedProjects.filter((p) => p.status !== 'archived').length === 0) {
                       setProjectModalState({ open: true, editing: null });
                     } else {
                       setNewTaskModalState({ open: true, defaultStatus: 'backlog' });
@@ -1183,6 +1342,8 @@ function WorkspaceApp() {
                   agents={agents}
                   tasks={tasks}
                   webhookLogs={webhookLogs}
+                  workspaces={workspaces}
+                  defaultWorkspaceId={activeWorkspaceId === 'all' ? undefined : activeWorkspaceId}
                   relayConnected={relayConnected}
                   activeTab={agentsTab}
                   onTabChange={setAgentsTab}
@@ -1199,9 +1360,9 @@ function WorkspaceApp() {
       <CommandPalette
         open={commandPaletteOpen}
         onClose={() => setCommandPaletteOpen(false)}
-        tasks={tasks}
-        projects={projects}
-        agents={agents}
+        tasks={scopedTasks}
+        projects={scopedProjects}
+        agents={scopedAgents}
         onOpenTask={(taskId) => setSelectedTaskId(taskId)}
         onSelectProject={(projectId) => {
           setSelectedProjectId(projectId);
@@ -1225,9 +1386,21 @@ function WorkspaceApp() {
         onToggleTheme={toggleTheme}
       />
 
+      {workspaceModalState.open && (
+        <WorkspaceModal
+          workspace={workspaceModalState.editing}
+          canDelete={workspaces.length > 1}
+          onClose={() => setWorkspaceModalState({ open: false, editing: null })}
+          onSubmit={handleSaveWorkspace}
+          onDelete={handleDeleteWorkspace}
+        />
+      )}
+
       {projectModalState.open && (
         <ProjectModal
           project={projectModalState.editing}
+          workspaces={workspaces}
+          defaultWorkspaceId={activeWorkspaceId === 'all' ? undefined : activeWorkspaceId}
           onClose={() => setProjectModalState({ open: false, editing: null })}
           onSubmit={handleSaveProject}
           onDelete={handleDeleteProject}
@@ -1236,8 +1409,8 @@ function WorkspaceApp() {
 
       {newTaskModalState.open && (
         <NewTaskModal
-          projects={projects}
-          agents={agents}
+          projects={scopedProjects}
+          agents={scopedAgents}
           ownerId={user.uid}
           ownerName={ownerName}
           defaultProjectId={selectedProjectId}
@@ -1251,7 +1424,7 @@ function WorkspaceApp() {
         <TaskDetailDrawer
           task={selectedTask}
           project={projects.find((p) => p.id === selectedTask.projectId)}
-          agents={agents}
+          agents={scopedAgents}
           user={user}
           ownerName={ownerName}
           onClose={() => setSelectedTaskId(null)}

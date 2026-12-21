@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Dropdown } from './Dropdown';
+import { Dropdown, MultiDropdown } from './Dropdown';
 import {
   Bot,
   Check,
@@ -34,6 +34,7 @@ import {
   type Task,
   type TaskStatus,
   type WebhookLog,
+  type Workspace,
   type WorkspaceUser,
 } from '../types/workspace';
 
@@ -42,6 +43,8 @@ interface AgentsWebhooksViewProps {
   agents: Agent[];
   tasks: Task[];
   webhookLogs: WebhookLog[];
+  workspaces?: Workspace[];
+  defaultWorkspaceId?: string;
   relayConnected: boolean;
   activeTab?: ConsoleTab;
   onTabChange?: (tab: ConsoleTab) => void;
@@ -56,6 +59,8 @@ export function AgentsWebhooksView({
   agents,
   tasks,
   webhookLogs,
+  workspaces = [],
+  defaultWorkspaceId,
   relayConnected,
   activeTab: controlledTab,
   onTabChange,
@@ -79,7 +84,9 @@ export function AgentsWebhooksView({
   const [formRole, setFormRole] = useState('');
   const [formDesc, setFormDesc] = useState('');
   const [formWebhookUrl, setFormWebhookUrl] = useState('');
+  const [formAllowedWorkspaces, setFormAllowedWorkspaces] = useState<string[]>([]);
   const [savingAgent, setSavingAgent] = useState(false);
+  const [updatingAccessId, setUpdatingAccessId] = useState<string | null>(null);
 
   // One-time visible credentials after create/rotate
   const [freshCredential, setFreshCredential] = useState<{
@@ -241,6 +248,7 @@ export function AgentsWebhooksView({
     setFormRole('');
     setFormDesc('');
     setFormWebhookUrl('');
+    setFormAllowedWorkspaces(defaultWorkspaceId ? [defaultWorkspaceId] : []);
     setShowAgentForm(true);
   };
 
@@ -250,7 +258,33 @@ export function AgentsWebhooksView({
     setFormRole(agent.role);
     setFormDesc(agent.description);
     setFormWebhookUrl(agent.webhookUrl);
+    setFormAllowedWorkspaces(Array.isArray(agent.allowedWorkspaceIds) ? agent.allowedWorkspaceIds : []);
     setShowAgentForm(true);
+  };
+
+  const handleUpdateAgentWorkspaces = async (agent: Agent, next: string[]) => {
+    setUpdatingAccessId(agent.id);
+    try {
+      await updateAgent(agent.id, {
+        name: agent.name,
+        role: agent.role,
+        description: agent.description,
+        webhookUrl: agent.webhookUrl,
+        status: agent.status,
+        allowedWorkspaceIds: next,
+      });
+      onRefresh();
+      onNotify(
+        next.length === 0
+          ? `${agent.name} now has access to all workspaces`
+          : `Updated workspace access for ${agent.name}`,
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to update workspace access.', 'error');
+    } finally {
+      setUpdatingAccessId(null);
+    }
   };
 
   const handleSaveAgent = async (e: FormEvent) => {
@@ -264,6 +298,7 @@ export function AgentsWebhooksView({
           description: formDesc,
           webhookUrl: formWebhookUrl,
           status: editingAgent.status,
+          allowedWorkspaceIds: formAllowedWorkspaces,
         });
         onNotify(`Updated ${formName}`, 'success');
       } else {
@@ -272,6 +307,7 @@ export function AgentsWebhooksView({
           role: formRole,
           description: formDesc,
           webhookUrl: formWebhookUrl,
+          allowedWorkspaceIds: formAllowedWorkspaces,
         });
         setFreshCredential({
           agentName: formName.trim(),
@@ -823,6 +859,28 @@ export function AgentsWebhooksView({
                           )}
                         </div>
                       </div>
+
+                      {workspaces.length > 0 && (
+                        <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-neutral-800/80 flex flex-wrap items-center gap-2">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-neutral-400">
+                            Workspace Access:
+                          </span>
+                          <MultiDropdown
+                            values={agent.allowedWorkspaceIds || []}
+                            onChange={(next) => void handleUpdateAgentWorkspaces(agent, next)}
+                            disabled={updatingAccessId === agent.id}
+                            allLabel="All Workspaces"
+                            ariaLabel={`Workspace access for ${agent.name}`}
+                            size="xs"
+                            className="min-w-[180px]"
+                            options={workspaces.map((ws) => ({
+                              value: ws.id,
+                              label: ws.name,
+                              dotColor: ws.color,
+                            }))}
+                          />
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1634,6 +1692,30 @@ export function AgentsWebhooksView({
                   />
                 </div>
               </div>
+
+              {workspaces.length > 0 && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-neutral-300 mb-1.5">
+                    Workspace Access
+                  </label>
+                  <MultiDropdown
+                    values={formAllowedWorkspaces}
+                    onChange={setFormAllowedWorkspaces}
+                    allLabel="All Workspaces"
+                    ariaLabel="Agent Workspace Access"
+                    size="sm"
+                    className="w-full"
+                    options={workspaces.map((ws) => ({
+                      value: ws.id,
+                      label: ws.name,
+                      dotColor: ws.color,
+                    }))}
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-neutral-400">
+                    Leave on &ldquo;All Workspaces&rdquo; for full access, or check specific workspaces.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label htmlFor="agent-webhook" className="block text-xs font-medium text-slate-700 dark:text-neutral-300 mb-1.5">

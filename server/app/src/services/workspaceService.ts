@@ -16,6 +16,7 @@ import {
   type TaskUpdate,
   type UpdateKind,
   type WebhookLog,
+  type Workspace,
   type WorkspaceUser,
 } from '../types/workspace';
 
@@ -87,6 +88,7 @@ export async function logoutWorkspaceOwner(): Promise<void> {
 // Workspace Snapshot
 // ---------------------------------------------------------------------------
 export interface WorkspaceSnapshotResponse {
+  workspaces: Workspace[];
   projects: Project[];
   agents: Agent[];
   tasks: Task[];
@@ -107,11 +109,41 @@ export async function exportWorkspaceBackup(): Promise<unknown> {
 }
 
 // ---------------------------------------------------------------------------
+// Workspaces CRUD
+// ---------------------------------------------------------------------------
+export async function createWorkspace(input: {
+  name: string;
+  description?: string;
+  color?: string;
+}): Promise<{ workspaceId: string; slug: string }> {
+  return apiRequest('/api/workspace/workspaces', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function updateWorkspace(
+  workspaceId: string,
+  input: { name: string; description?: string; color?: string }
+): Promise<void> {
+  await apiRequest(`/api/workspace/workspaces/${encodeURIComponent(workspaceId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteWorkspace(workspaceId: string): Promise<void> {
+  await apiRequest(`/api/workspace/workspaces/${encodeURIComponent(workspaceId)}`, {
+    method: 'DELETE',
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Projects CRUD
 // ---------------------------------------------------------------------------
 export async function createProject(
   _ownerId: string,
-  input: { name: string; key: string; description: string }
+  input: { name: string; key: string; description: string; workspaceId?: string }
 ): Promise<string> {
   const res = await apiRequest<{ projectId: string }>('/api/workspace/projects', {
     method: 'POST',
@@ -122,7 +154,7 @@ export async function createProject(
 
 export async function updateProject(
   projectId: string,
-  input: { name: string; description: string; status: ProjectStatus }
+  input: { name: string; description: string; status: ProjectStatus; workspaceId?: string }
 ): Promise<void> {
   await apiRequest(`/api/workspace/projects/${encodeURIComponent(projectId)}`, {
     method: 'PATCH',
@@ -141,7 +173,14 @@ export async function deleteProject(projectId: string): Promise<void> {
 // ---------------------------------------------------------------------------
 export async function createAgent(
   _ownerId: string,
-  input: { name: string; role: string; description: string; webhookUrl: string }
+  input: {
+    name: string;
+    role: string;
+    description: string;
+    webhookUrl: string;
+    workspaceId?: string;
+    allowedWorkspaceIds?: string[];
+  }
 ): Promise<{ agentId: string; rawApiKey: string; webhookSecret: string }> {
   return apiRequest('/api/workspace/agents', {
     method: 'POST',
@@ -157,6 +196,8 @@ export async function updateAgent(
     description: string;
     webhookUrl: string;
     status: AgentStatus;
+    workspaceId?: string;
+    allowedWorkspaceIds?: string[];
   }
 ): Promise<void> {
   await apiRequest(`/api/workspace/agents/${encodeURIComponent(agentId)}`, {

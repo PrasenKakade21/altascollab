@@ -46,9 +46,22 @@ interface OwnerProfile {
   email: string;
 }
 
+interface DbWorkspaceRow {
+  id: string;
+  owner_id: string;
+  name: string;
+  slug: string;
+  description: string;
+  color: string;
+  is_default: number;
+  created_at: string;
+  updated_at: string;
+}
+
 interface DbProjectRow {
   id: string;
   owner_id: string;
+  workspace_id: string;
   name: string;
   key: string;
   description: string;
@@ -61,6 +74,8 @@ interface DbProjectRow {
 interface DbAgentRow {
   id: string;
   owner_id: string;
+  workspace_id: string;
+  allowed_workspaces_json?: string;
   name: string;
   role: string;
   description: string;
@@ -351,10 +366,89 @@ async function readBoundedResponseSnippet(response: Response, maxChars = 400): P
 // ---------------------------------------------------------------------------
 // Data Mappers & Sanitizers
 // ---------------------------------------------------------------------------
+function mapWorkspace(row: DbWorkspaceRow) {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    name: row.name,
+    slug: row.slug,
+    description: row.description,
+    color: row.color || '#2563EB',
+    isDefault: Boolean(row.is_default),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function slugifyWorkspace(input: string): string {
+  const s = input
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return s || `ws-${randomHex(3)}`;
+}
+
+async function ensureDefaultWorkspace(db: D1Database, ownerId: string): Promise<DbWorkspaceRow> {
+  let def = await db
+    .prepare('SELECT * FROM workspaces WHERE owner_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
+    .bind(ownerId)
+    .first<DbWorkspaceRow>();
+
+  if (!def) {
+    const now = new Date().toISOString();
+    const id = generateId('ws');
+    await db
+      .prepare(
+        `INSERT INTO workspaces (id, owner_id, name, slug, description, color, is_default, created_at, updated_at)
+         VALUES (?, ?, 'Main', 'main', 'Default workspace', '#2563EB', 1, ?, ?)`
+      )
+      .bind(id, ownerId, now, now)
+      .run();
+    def = {
+      id,
+      owner_id: ownerId,
+      name: 'Main',
+      slug: 'main',
+      description: 'Default workspace',
+      color: '#2563EB',
+      is_default: 1,
+      created_at: now,
+      updated_at: now,
+    };
+  }
+
+  await db.batch([
+    db
+      .prepare("UPDATE projects SET workspace_id = ? WHERE owner_id = ? AND (workspace_id = '' OR workspace_id IS NULL)")
+      .bind(def.id, ownerId),
+    db
+      .prepare("UPDATE agents SET workspace_id = ? WHERE owner_id = ? AND (workspace_id = '' OR workspace_id IS NULL)")
+      .bind(def.id, ownerId),
+  ]);
+
+  return def;
+}
+
+async function resolveWorkspace(
+  db: D1Database,
+  ownerId: string,
+  idOrSlug: string
+): Promise<DbWorkspaceRow | null> {
+  const param = idOrSlug.trim();
+  if (!param) return null;
+  return db
+    .prepare('SELECT * FROM workspaces WHERE owner_id = ? AND (id = ? OR LOWER(slug) = LOWER(?)) LIMIT 1')
+    .bind(ownerId, param, param)
+    .first<DbWorkspaceRow>();
+}
+
 function mapProject(row: DbProjectRow) {
   return {
     id: row.id,
     ownerId: row.owner_id,
+    workspaceId: row.workspace_id || '',
     name: row.name,
     key: row.key,
     description: row.description,
@@ -365,10 +459,36 @@ function mapProject(row: DbProjectRow) {
   };
 }
 
+function parseAllowedWorkspaces(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(
+      new Set(parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map((v) => v.trim()))
+    );
+  } catch {
+    return [];
+  }
+}
+
+function sanitizeAllowedWorkspaces(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return Array.from(
+    new Set(
+      input
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => v.trim().slice(0, 64))
+    )
+  ).slice(0, 50);
+}
+
 function mapAgent(row: DbAgentRow, includeSecrets = false) {
   return {
     id: row.id,
     ownerId: row.owner_id,
+    workspaceId: row.workspace_id || '',
+    allowedWorkspaceIds: parseAllowedWorkspaces(row.allowed_workspaces_json),
     name: row.name,
     role: row.role,
     description: row.description,
@@ -1739,15 +1859,151 @@ export default {
           });
         }
 
-        if (method === 'GET' && pathname === '/api/v1/projects') {
+        if (method === 'GET' && pathname === '/api/v1/workspaces') {
+          await ensureDefaultWorkspace(env.DB, agent.owner_id);
+          const allowed = parseAllowedWorkspaces(agent.allowed_workspaces_json);
           const { results } = await env.DB.prepare(
-            'SELECT * FROM projects WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100'
+            'SELECT * FROM workspaces WHERE owner_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 50'
           )
             .bind(agent.owner_id)
-            .all<DbProjectRow>();
+            .all<DbWorkspaceRow>();
+          const allWs = results || [];
+          const visible = allowed.length > 0 ? allWs.filter((w) => allowed.includes(w.id)) : allWs;
           return jsonResponse({
-            projects: (results || []).map((p) => ({
+            workspaces: visible.map(mapWorkspace),
+          });
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/workspaces') {
+          const cleanName = clampString(body.name, 60);
+          if (!cleanName) return jsonResponse({ error: 'Workspace name is required.' }, 400);
+          const slug = slugifyWorkspace(typeof body.slug === 'string' && body.slug.trim() ? body.slug : cleanName);
+          const existingSlug = await env.DB.prepare(
+            'SELECT id FROM workspaces WHERE owner_id = ? AND slug = ? LIMIT 1'
+          )
+            .bind(agent.owner_id, slug)
+            .first();
+          if (existingSlug) return jsonResponse({ error: `Workspace slug "${slug}" already exists.` }, 409);
+
+          const wsId = generateId('ws');
+          const cleanDesc = clampString(body.description, 240);
+          const color =
+            typeof body.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.color.trim())
+              ? body.color.trim()
+              : '#2563EB';
+          const now = new Date().toISOString();
+
+          await env.DB.prepare(
+            `INSERT INTO workspaces (id, owner_id, name, slug, description, color, is_default, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
+          )
+            .bind(wsId, agent.owner_id, cleanName, slug, cleanDesc, color, now, now)
+            .run();
+
+          return jsonResponse(
+            {
+              accepted: true,
+              workspaceId: wsId,
+              workspace: {
+                id: wsId,
+                ownerId: agent.owner_id,
+                name: cleanName,
+                slug,
+                description: cleanDesc,
+                color,
+                isDefault: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            201
+          );
+        }
+
+        const v1WorkspaceMatch = pathname.match(/^\/api\/v1\/workspaces\/([^/]+)$/);
+        if (v1WorkspaceMatch) {
+          const wsParam = decodeURIComponent(v1WorkspaceMatch[1]);
+          const existing = await resolveWorkspace(env.DB, agent.owner_id, wsParam);
+          if (!existing) return jsonResponse({ error: 'Workspace not found.' }, 404);
+
+          if (method === 'PATCH') {
+            const cleanName = body.name !== undefined ? clampString(body.name, 60) : existing.name;
+            if (!cleanName) return jsonResponse({ error: 'Workspace name is required.' }, 400);
+            const cleanDesc = body.description !== undefined ? clampString(body.description, 240) : existing.description;
+            const color =
+              typeof body.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.color.trim())
+                ? body.color.trim()
+                : existing.color;
+            await env.DB.prepare(
+              'UPDATE workspaces SET name = ?, description = ?, color = ?, updated_at = ? WHERE id = ? AND owner_id = ?'
+            )
+              .bind(cleanName, cleanDesc, color, new Date().toISOString(), existing.id, agent.owner_id)
+              .run();
+            return jsonResponse({ accepted: true, workspaceId: existing.id });
+          }
+
+          if (method === 'DELETE') {
+            const allWs = await env.DB.prepare(
+              'SELECT * FROM workspaces WHERE owner_id = ? ORDER BY is_default DESC, created_at ASC'
+            )
+              .bind(agent.owner_id)
+              .all<DbWorkspaceRow>();
+            const list = allWs.results || [];
+            if (list.length <= 1) {
+              return jsonResponse({ error: 'Cannot delete the last remaining workspace.' }, 400);
+            }
+            const fallback = list.find((w) => w.id !== existing.id)!;
+            await env.DB.batch([
+              env.DB.prepare('UPDATE projects SET workspace_id = ? WHERE owner_id = ? AND workspace_id = ?').bind(
+                fallback.id,
+                agent.owner_id,
+                existing.id
+              ),
+              env.DB.prepare('UPDATE agents SET workspace_id = ? WHERE owner_id = ? AND workspace_id = ?').bind(
+                fallback.id,
+                agent.owner_id,
+                existing.id
+              ),
+              ...(existing.is_default
+                ? [env.DB.prepare('UPDATE workspaces SET is_default = 1 WHERE id = ? AND owner_id = ?').bind(fallback.id, agent.owner_id)]
+                : []),
+              env.DB.prepare('DELETE FROM workspaces WHERE id = ? AND owner_id = ?').bind(existing.id, agent.owner_id),
+            ]);
+            return jsonResponse({ accepted: true, deleted: existing.id, reassignedTo: fallback.id });
+          }
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/projects') {
+          await ensureDefaultWorkspace(env.DB, agent.owner_id);
+          const allowed = parseAllowedWorkspaces(agent.allowed_workspaces_json);
+          const wsParam = url.searchParams.get('workspace') || url.searchParams.get('workspaceId') || '';
+          let rows: DbProjectRow[] = [];
+          if (wsParam.trim()) {
+            const ws = await resolveWorkspace(env.DB, agent.owner_id, wsParam);
+            if (!ws || (allowed.length > 0 && !allowed.includes(ws.id))) {
+              return jsonResponse({ projects: [] });
+            }
+            const { results } = await env.DB.prepare(
+              'SELECT * FROM projects WHERE owner_id = ? AND workspace_id = ? ORDER BY created_at DESC LIMIT 100'
+            )
+              .bind(agent.owner_id, ws.id)
+              .all<DbProjectRow>();
+            rows = results || [];
+          } else {
+            const { results } = await env.DB.prepare(
+              'SELECT * FROM projects WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100'
+            )
+              .bind(agent.owner_id)
+              .all<DbProjectRow>();
+            rows = results || [];
+            if (allowed.length > 0) {
+              rows = rows.filter((p) => allowed.includes(p.workspace_id));
+            }
+          }
+          return jsonResponse({
+            projects: rows.map((p) => ({
               id: p.id,
+              workspaceId: p.workspace_id || '',
               name: p.name,
               key: p.key,
               description: p.description,
@@ -1766,15 +2022,28 @@ export default {
             return jsonResponse({ error: 'Project key must be 2–10 uppercase letters or numbers.' }, 400);
           }
 
+          const defWs = await ensureDefaultWorkspace(env.DB, agent.owner_id);
+          const allowed = parseAllowedWorkspaces(agent.allowed_workspaces_json);
+          let workspaceId = allowed.length > 0 ? allowed[0] : defWs.id;
+          const wsInput = typeof body.workspaceId === 'string' ? body.workspaceId : typeof body.workspace === 'string' ? body.workspace : '';
+          if (wsInput.trim()) {
+            const foundWs = await resolveWorkspace(env.DB, agent.owner_id, wsInput);
+            if (!foundWs) return jsonResponse({ error: 'Workspace not found.' }, 404);
+            if (allowed.length > 0 && !allowed.includes(foundWs.id)) {
+              return jsonResponse({ error: 'This agent does not have access to that workspace.' }, 403);
+            }
+            workspaceId = foundWs.id;
+          }
+
           const projectId = generateId('prj');
           const cleanDesc = clampString(body.description, LIMITS.PROJECT_DESC_MAX);
           const now = new Date().toISOString();
 
           await env.DB.batch([
             env.DB.prepare(
-              `INSERT INTO projects (id, owner_id, name, key, description, status, task_seq, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, 'active', 0, ?, ?)`
-            ).bind(projectId, agent.owner_id, cleanName, cleanKey, cleanDesc, now, now),
+              `INSERT INTO projects (id, owner_id, workspace_id, name, key, description, status, task_seq, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?)`
+            ).bind(projectId, agent.owner_id, workspaceId, cleanName, cleanKey, cleanDesc, now, now),
             env.DB.prepare('UPDATE agents SET last_seen_at = ?, updated_at = ? WHERE id = ?').bind(
               now,
               now,
@@ -1799,9 +2068,11 @@ export default {
             {
               accepted: true,
               projectId,
+              workspaceId,
               key: cleanKey,
               project: {
                 id: projectId,
+                workspaceId,
                 name: cleanName,
                 key: cleanKey,
                 description: cleanDesc,
@@ -1912,15 +2183,31 @@ export default {
         }
 
         if (method === 'GET' && pathname === '/api/v1/agents') {
-          const { results } = await env.DB.prepare(
-            'SELECT * FROM agents WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100'
-          )
-            .bind(agent.owner_id)
-            .all<DbAgentRow>();
+          await ensureDefaultWorkspace(env.DB, agent.owner_id);
+          const wsParam = url.searchParams.get('workspace') || url.searchParams.get('workspaceId') || '';
+          let rows: DbAgentRow[] = [];
+          if (wsParam.trim()) {
+            const ws = await resolveWorkspace(env.DB, agent.owner_id, wsParam);
+            if (!ws) return jsonResponse({ agents: [] });
+            const { results } = await env.DB.prepare(
+              'SELECT * FROM agents WHERE owner_id = ? AND workspace_id = ? ORDER BY created_at DESC LIMIT 100'
+            )
+              .bind(agent.owner_id, ws.id)
+              .all<DbAgentRow>();
+            rows = results || [];
+          } else {
+            const { results } = await env.DB.prepare(
+              'SELECT * FROM agents WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100'
+            )
+              .bind(agent.owner_id)
+              .all<DbAgentRow>();
+            rows = results || [];
+          }
 
           return jsonResponse({
-            agents: (results || []).map((row) => ({
+            agents: rows.map((row) => ({
               id: row.id,
+              workspaceId: row.workspace_id || '',
               name: row.name,
               role: row.role,
               description: row.description,
@@ -2023,6 +2310,20 @@ export default {
           const conditions = ["owner_id = ?", "assignee_type = 'human'"];
           const binds: unknown[] = [agent.owner_id];
 
+          const allowed = parseAllowedWorkspaces(agent.allowed_workspaces_json);
+          const wsParam = url.searchParams.get('workspace') || url.searchParams.get('workspaceId') || '';
+          if (wsParam.trim()) {
+            const ws = await resolveWorkspace(env.DB, agent.owner_id, wsParam);
+            if (!ws || (allowed.length > 0 && !allowed.includes(ws.id))) {
+              return jsonResponse({ count: 0, tasks: [] });
+            }
+            conditions.push('project_id IN (SELECT id FROM projects WHERE owner_id = ? AND workspace_id = ?)');
+            binds.push(agent.owner_id, ws.id);
+          } else if (allowed.length > 0) {
+            const placeholders = allowed.map(() => '?').join(', ');
+            conditions.push(`project_id IN (SELECT id FROM projects WHERE owner_id = ? AND workspace_id IN (${placeholders}))`);
+            binds.push(agent.owner_id, ...allowed);
+          }
           const projectId = url.searchParams.get('projectId');
           if (projectId) {
             conditions.push('project_id = ?');
@@ -2145,6 +2446,20 @@ export default {
           if (url.searchParams.get('assignedToMe') === 'true') {
             conditions.push("assignee_type = 'agent' AND assignee_id = ?");
             binds.push(agent.id);
+          }
+          const allowed = parseAllowedWorkspaces(agent.allowed_workspaces_json);
+          const wsParam = url.searchParams.get('workspace') || url.searchParams.get('workspaceId') || '';
+          if (wsParam.trim()) {
+            const ws = await resolveWorkspace(env.DB, agent.owner_id, wsParam);
+            if (!ws || (allowed.length > 0 && !allowed.includes(ws.id))) {
+              return jsonResponse({ count: 0, tasks: [] });
+            }
+            conditions.push('project_id IN (SELECT id FROM projects WHERE owner_id = ? AND workspace_id = ?)');
+            binds.push(agent.owner_id, ws.id);
+          } else if (allowed.length > 0) {
+            const placeholders = allowed.map(() => '?').join(', ');
+            conditions.push(`project_id IN (SELECT id FROM projects WHERE owner_id = ? AND workspace_id IN (${placeholders}))`);
+            binds.push(agent.owner_id, ...allowed);
           }
           const projectId = url.searchParams.get('projectId');
           if (projectId) {
@@ -2672,7 +2987,9 @@ export default {
       }
 
       if (method === 'GET' && pathname === '/api/workspace/snapshot') {
-        const [projRes, agentRes, taskRes, logRes] = await env.DB.batch([
+        await ensureDefaultWorkspace(env.DB, owner.uid);
+        const [wsRes, projRes, agentRes, taskRes, logRes] = await env.DB.batch([
+          env.DB.prepare('SELECT * FROM workspaces WHERE owner_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 50').bind(owner.uid),
           env.DB.prepare('SELECT * FROM projects WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100').bind(owner.uid),
           env.DB.prepare('SELECT * FROM agents WHERE owner_id = ? ORDER BY created_at DESC LIMIT 100').bind(owner.uid),
           env.DB.prepare('SELECT * FROM tasks WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 500').bind(owner.uid),
@@ -2680,11 +2997,106 @@ export default {
         ]);
 
         return jsonResponse({
+          workspaces: ((wsRes.results || []) as unknown as DbWorkspaceRow[]).map(mapWorkspace),
           projects: ((projRes.results || []) as unknown as DbProjectRow[]).map(mapProject),
           agents: ((agentRes.results || []) as unknown as DbAgentRow[]).map((row) => mapAgent(row, true)),
           tasks: ((taskRes.results || []) as unknown as DbTaskRow[]).map(mapTask),
           webhookLogs: ((logRes.results || []) as unknown as DbWebhookLogRow[]).map(mapWebhookLog),
         });
+      }
+
+      // --- Workspaces CRUD ---
+      if (method === 'GET' && pathname === '/api/workspace/workspaces') {
+        await ensureDefaultWorkspace(env.DB, owner.uid);
+        const { results } = await env.DB.prepare(
+          'SELECT * FROM workspaces WHERE owner_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 50'
+        )
+          .bind(owner.uid)
+          .all<DbWorkspaceRow>();
+        return jsonResponse({ workspaces: (results || []).map(mapWorkspace) });
+      }
+
+      if (method === 'POST' && pathname === '/api/workspace/workspaces') {
+        const { body } = await readJsonBody(request);
+        const cleanName = clampString(body.name, 60);
+        if (!cleanName) return jsonResponse({ error: 'Workspace name is required.' }, 400);
+        const slug = slugifyWorkspace(typeof body.slug === 'string' && body.slug.trim() ? body.slug : cleanName);
+        const dup = await env.DB.prepare('SELECT id FROM workspaces WHERE owner_id = ? AND slug = ? LIMIT 1')
+          .bind(owner.uid, slug)
+          .first();
+        if (dup) return jsonResponse({ error: `Workspace "${slug}" already exists.` }, 409);
+
+        const workspaceId = generateId('ws');
+        const cleanDesc = clampString(body.description, 240);
+        const color =
+          typeof body.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.color.trim())
+            ? body.color.trim()
+            : '#2563EB';
+        const now = new Date().toISOString();
+        await env.DB.prepare(
+          `INSERT INTO workspaces (id, owner_id, name, slug, description, color, is_default, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
+        )
+          .bind(workspaceId, owner.uid, cleanName, slug, cleanDesc, color, now, now)
+          .run();
+
+        return jsonResponse({ workspaceId, slug }, 201);
+      }
+
+      const wsMatch = pathname.match(/^\/api\/workspace\/workspaces\/([^/]+)$/);
+      if (wsMatch) {
+        const wsId = decodeURIComponent(wsMatch[1]);
+        const existing = await env.DB.prepare('SELECT * FROM workspaces WHERE id = ? AND owner_id = ? LIMIT 1')
+          .bind(wsId, owner.uid)
+          .first<DbWorkspaceRow>();
+        if (!existing) return jsonResponse({ error: 'Workspace not found.' }, 404);
+
+        if (method === 'PATCH') {
+          const { body } = await readJsonBody(request);
+          const cleanName = body.name !== undefined ? clampString(body.name, 60) : existing.name;
+          if (!cleanName) return jsonResponse({ error: 'Workspace name is required.' }, 400);
+          const cleanDesc = body.description !== undefined ? clampString(body.description, 240) : existing.description;
+          const color =
+            typeof body.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.color.trim())
+              ? body.color.trim()
+              : existing.color;
+          await env.DB.prepare(
+            'UPDATE workspaces SET name = ?, description = ?, color = ?, updated_at = ? WHERE id = ? AND owner_id = ?'
+          )
+            .bind(cleanName, cleanDesc, color, new Date().toISOString(), wsId, owner.uid)
+            .run();
+          return jsonResponse({ ok: true });
+        }
+
+        if (method === 'DELETE') {
+          const allWs = await env.DB.prepare(
+            'SELECT * FROM workspaces WHERE owner_id = ? ORDER BY is_default DESC, created_at ASC'
+          )
+            .bind(owner.uid)
+            .all<DbWorkspaceRow>();
+          const list = allWs.results || [];
+          if (list.length <= 1) {
+            return jsonResponse({ error: 'Cannot delete the last remaining workspace.' }, 400);
+          }
+          const fallback = list.find((w) => w.id !== wsId)!;
+          await env.DB.batch([
+            env.DB.prepare('UPDATE projects SET workspace_id = ? WHERE owner_id = ? AND workspace_id = ?').bind(
+              fallback.id,
+              owner.uid,
+              wsId
+            ),
+            env.DB.prepare('UPDATE agents SET workspace_id = ? WHERE owner_id = ? AND workspace_id = ?').bind(
+              fallback.id,
+              owner.uid,
+              wsId
+            ),
+            ...(existing.is_default
+              ? [env.DB.prepare('UPDATE workspaces SET is_default = 1 WHERE id = ? AND owner_id = ?').bind(fallback.id, owner.uid)]
+              : []),
+            env.DB.prepare('DELETE FROM workspaces WHERE id = ? AND owner_id = ?').bind(wsId, owner.uid),
+          ]);
+          return jsonResponse({ ok: true, reassignedTo: fallback.id });
+        }
       }
 
       if (method === 'GET' && pathname === '/api/workspace/activity') {
@@ -2770,15 +3182,23 @@ export default {
           return jsonResponse({ error: 'Project key must be 2–10 uppercase letters or numbers.' }, 400);
         }
 
+        const defWs = await ensureDefaultWorkspace(env.DB, owner.uid);
+        let workspaceId = defWs.id;
+        if (typeof body.workspaceId === 'string' && body.workspaceId.trim()) {
+          const found = await resolveWorkspace(env.DB, owner.uid, body.workspaceId);
+          if (found) workspaceId = found.id;
+        }
+
         const projectId = generateId('prj');
         const now = new Date().toISOString();
         await env.DB.prepare(
-          `INSERT INTO projects (id, owner_id, name, key, description, status, task_seq, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'active', 0, ?, ?)`
+          `INSERT INTO projects (id, owner_id, workspace_id, name, key, description, status, task_seq, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'active', 0, ?, ?)`
         )
           .bind(
             projectId,
             owner.uid,
+            workspaceId,
             cleanName,
             cleanKey,
             clampString(body.description, LIMITS.PROJECT_DESC_MAX),
@@ -2787,7 +3207,7 @@ export default {
           )
           .run();
 
-        return jsonResponse({ projectId }, 201);
+        return jsonResponse({ projectId, workspaceId }, 201);
       }
 
       const projectMatch = pathname.match(/^\/api\/workspace\/projects\/([^/]+)$/);
@@ -2811,10 +3231,17 @@ export default {
               ? (body.status as ProjectStatus)
               : existing.status;
 
+          let nextWorkspaceId = existing.workspace_id;
+          if (typeof body.workspaceId === 'string' && body.workspaceId.trim()) {
+            const found = await resolveWorkspace(env.DB, owner.uid, body.workspaceId);
+            if (found) nextWorkspaceId = found.id;
+          }
+
           await env.DB.prepare(
-            'UPDATE projects SET name = ?, description = ?, status = ?, updated_at = ? WHERE id = ? AND owner_id = ?'
+            'UPDATE projects SET workspace_id = ?, name = ?, description = ?, status = ?, updated_at = ? WHERE id = ? AND owner_id = ?'
           )
             .bind(
+              nextWorkspaceId,
               cleanName,
               clampString(body.description, LIMITS.PROJECT_DESC_MAX),
               nextStatus,
@@ -2858,18 +3285,28 @@ export default {
           return jsonResponse({ error: 'Webhook URL must start with http:// or https://' }, 400);
         }
 
+        const defWs = await ensureDefaultWorkspace(env.DB, owner.uid);
+        let workspaceId = defWs.id;
+        if (typeof body.workspaceId === 'string' && body.workspaceId.trim()) {
+          const found = await resolveWorkspace(env.DB, owner.uid, body.workspaceId);
+          if (found) workspaceId = found.id;
+        }
+        const allowedWorkspaceIds = sanitizeAllowedWorkspaces(body.allowedWorkspaceIds);
+
         const creds = await generateAgentCredentials();
         const agentId = generateId('agt');
         const now = new Date().toISOString();
 
         await env.DB.prepare(
           `INSERT INTO agents
-            (id, owner_id, name, role, description, webhook_url, webhook_secret, api_key_prefix, api_key_hash, api_key_raw, status, last_seen_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', '', ?, ?)`
+            (id, owner_id, workspace_id, allowed_workspaces_json, name, role, description, webhook_url, webhook_secret, api_key_prefix, api_key_hash, api_key_raw, status, last_seen_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', '', ?, ?)`
         )
           .bind(
             agentId,
             owner.uid,
+            workspaceId,
+            JSON.stringify(allowedWorkspaceIds),
             cleanName,
             cleanRole,
             clampString(body.description, LIMITS.AGENT_DESC_MAX),
@@ -2942,12 +3379,29 @@ export default {
               ? (body.status as AgentStatus)
               : 'active';
 
+          const existingAgent = await env.DB.prepare(
+            'SELECT workspace_id, allowed_workspaces_json FROM agents WHERE id = ? AND owner_id = ? LIMIT 1'
+          )
+            .bind(agentId, owner.uid)
+            .first<{ workspace_id: string; allowed_workspaces_json?: string }>();
+          let nextWorkspaceId = existingAgent?.workspace_id || '';
+          if (typeof body.workspaceId === 'string' && body.workspaceId.trim()) {
+            const found = await resolveWorkspace(env.DB, owner.uid, body.workspaceId);
+            if (found) nextWorkspaceId = found.id;
+          }
+          const nextAllowedJson =
+            body.allowedWorkspaceIds !== undefined
+              ? JSON.stringify(sanitizeAllowedWorkspaces(body.allowedWorkspaceIds))
+              : existingAgent?.allowed_workspaces_json || '[]';
+
           await env.DB.prepare(
             `UPDATE agents
-             SET name = ?, role = ?, description = ?, webhook_url = ?, status = ?, updated_at = ?
+             SET workspace_id = ?, allowed_workspaces_json = ?, name = ?, role = ?, description = ?, webhook_url = ?, status = ?, updated_at = ?
              WHERE id = ? AND owner_id = ?`
           )
             .bind(
+              nextWorkspaceId,
+              nextAllowedJson,
               cleanName,
               cleanRole,
               clampString(body.description, LIMITS.AGENT_DESC_MAX),

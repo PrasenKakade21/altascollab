@@ -90,9 +90,22 @@ export interface SubtaskItem {
   done: boolean;
 }
 
+export interface Workspace {
+  id: string;
+  ownerId: string;
+  name: string;
+  slug: string;
+  description: string;
+  color: string;
+  isDefault: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface Project {
   id: string;
   ownerId: string;
+  workspaceId: string;
   name: string;
   key: string;
   description: string;
@@ -105,6 +118,8 @@ export interface Project {
 export interface Agent {
   id: string;
   ownerId: string;
+  workspaceId: string;
+  allowedWorkspaceIds: string[];
   name: string;
   role: string;
   description: string;
