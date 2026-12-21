@@ -1,4 +1,4 @@
-﻿# Relaid Bridge — Lightweight Native Windows System Tray App
+﻿# AltasCollab Bridge — Lightweight Native Windows System Tray App
 # Zero external dependencies (built-in .NET Windows Forms + Drawing).
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -19,7 +19,7 @@ $ConfigPath  = Join-Path $TrayDir "config.json"
 $LogPath     = Join-Path $TrayDir "bridge.log"
 $VbsPath     = Join-Path $TrayDir "RelayGridTray.vbs"
 $StartupDir  = [Environment]::GetFolderPath("Startup")
-$StartupLnk  = Join-Path $StartupDir "Relaid Bridge.lnk"
+$StartupLnk  = Join-Path $StartupDir "AltasCollab Bridge.lnk"
 
 function Load-Config {
     if (-not (Test-Path $ConfigPath)) {
@@ -61,7 +61,7 @@ $iconStopped = Get-RelayGridIcon "stopped"
 # Create NotifyIcon
 $notify = New-Object System.Windows.Forms.NotifyIcon
 $notify.Icon = $iconIdle
-$notify.Text = "Relaid Bridge — Starting..."
+$notify.Text = "AltasCollab Bridge — Starting..."
 $notify.Visible = $true
 
 function Show-Toast([string]$title, [string]$message, [System.Windows.Forms.ToolTipIcon]$icon = [System.Windows.Forms.ToolTipIcon]::Info) {
@@ -131,7 +131,7 @@ function Start-Bridge {
         Write-TrayLog "Started bridge PID $($proc.Id) (mode: $($script:Config.bridgeMode), port: $($script:Config.port))"
     } catch {
         Write-TrayLog "Failed to start bridge: $($_.Exception.Message)"
-        Show-Toast "Relaid Bridge Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
+        Show-Toast "AltasCollab Bridge Error" $_.Exception.Message ([System.Windows.Forms.ToolTipIcon]::Error)
     }
 }
 
@@ -160,7 +160,7 @@ function Set-StartupShortcut([bool]$enable) {
         $sc.Arguments = "`"$VbsPath`""
         $sc.WorkingDirectory = $ClientDir
         $sc.IconLocation = (Join-Path $IconsDir "relaygrid.ico")
-        $sc.Description = "Relaid Local Agent Bridge"
+        $sc.Description = "AltasCollab Local Agent Bridge"
         $sc.Save()
     } else {
         if (Test-Path $StartupLnk) { Remove-Item $StartupLnk -Force -ErrorAction SilentlyContinue }
@@ -170,10 +170,10 @@ function Set-StartupShortcut([bool]$enable) {
 # Build Context Menu
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 
-$miStatus = New-Object System.Windows.Forms.ToolStripMenuItem("Relaid Bridge — Checking...")
+$miStatus = New-Object System.Windows.Forms.ToolStripMenuItem("AltasCollab Bridge — Checking...")
 $miStatus.Enabled = $false
 
-$miOpen = New-Object System.Windows.Forms.ToolStripMenuItem("Open Relaid Web App")
+$miOpen = New-Object System.Windows.Forms.ToolStripMenuItem("Open AltasCollab Web App")
 $miOpen.Font = New-Object System.Drawing.Font($miOpen.Font, [System.Drawing.FontStyle]::Bold)
 $miOpen.Add_Click({ Start-Process $script:Config.appUrl })
 
@@ -195,7 +195,7 @@ function Switch-Mode([string]$newMode) {
     Save-Config $script:Config
     Sync-ModeChecks
     Start-Bridge
-    Show-Toast "Relaid Mode Changed" "Bridge restarted in '$newMode' mode."
+    Show-Toast "AltasCollab Mode Changed" "Bridge restarted in '$newMode' mode."
 }
 
 $miModeQueue.Add_Click({ Switch-Mode "queue" })
@@ -207,16 +207,16 @@ Sync-ModeChecks
 $miRestart = New-Object System.Windows.Forms.ToolStripMenuItem("Restart Bridge")
 $miRestart.Add_Click({
     Start-Bridge
-    Show-Toast "Relaid Bridge" "Bridge restarted on port $($script:Config.port)."
+    Show-Toast "AltasCollab Bridge" "Bridge restarted on port $($script:Config.port)."
 })
 
 $miStop = New-Object System.Windows.Forms.ToolStripMenuItem("Stop Bridge")
 $miStop.Add_Click({
     Stop-Bridge
     $notify.Icon = $iconStopped
-    $notify.Text = "Relaid Bridge — Stopped"
+    $notify.Text = "AltasCollab Bridge — Stopped"
     $miStatus.Text = "Bridge: Stopped"
-    Show-Toast "Relaid Bridge" "Local bridge stopped."
+    Show-Toast "AltasCollab Bridge" "Local bridge stopped."
 })
 
 # Tailscale Funnel submenu
@@ -254,7 +254,7 @@ $miStartup.Checked = (Test-Path $StartupLnk)
 $miStartup.Add_Click({
     Set-StartupShortcut $miStartup.Checked
     if ($miStartup.Checked) {
-        Show-Toast "Auto-Start Enabled" "Relaid Bridge will launch automatically when Windows starts."
+        Show-Toast "Auto-Start Enabled" "AltasCollab Bridge will launch automatically when Windows starts."
     } else {
         Show-Toast "Auto-Start Disabled" "Removed from Windows Startup."
     }
@@ -298,25 +298,25 @@ $timer.Add_Tick({
         $listeners = if ($null -ne $resp.listeners) { $resp.listeners } else { 0 }
         $queued = if ($null -ne $resp.queued) { $resp.queued } else { 0 }
         $miStatus.Text = "Bridge: Running ($mode | $listeners listener | $queued queued)"
-        $tip = "Relaid Bridge: $mode ($listeners listener, $queued queued)"
+        $tip = "AltasCollab Bridge: $mode ($listeners listener, $queued queued)"
         if ($tip.Length -gt 63) { $tip = $tip.Substring(0, 63) }
         $notify.Text = $tip
         $notify.Icon = if ($listeners -gt 0 -or $mode -ne "queue") { $iconRunning } else { $iconIdle }
     } catch {
         $miStatus.Text = "Bridge: Stopped"
-        $notify.Text = "Relaid Bridge — Stopped"
+        $notify.Text = "AltasCollab Bridge — Stopped"
         $notify.Icon = $iconStopped
     }
 })
 
 # Boot!
-Write-TrayLog "Relaid Tray App starting..."
+Write-TrayLog "AltasCollab Tray App starting..."
 Start-Bridge
 if ($script:Config.autoEnableFunnel) {
     Run-Tailscale "funnel --bg http://127.0.0.1:$($script:Config.port)" | Out-Null
 }
 $timer.Start()
-Show-Toast "Relaid Bridge Ready" "Running in '$($script:Config.bridgeMode)' mode on port $($script:Config.port)."
+Show-Toast "AltasCollab Bridge Ready" "Running in '$($script:Config.bridgeMode)' mode on port $($script:Config.port)."
 
 [System.Windows.Forms.Application]::Run()
 $mutex.ReleaseMutex()

@@ -1,17 +1,17 @@
 ---
-name: relaid
-description: Connect to a Relaid workspace over HTTP to manage projects, claim and update tasks, post progress reports, create human-assigned tasks with Markdown guides (/for-me), and listen for live agent pings via the local bridge.
+name: altascollab
+description: Connect to an AltasCollab workspace over HTTP to manage projects, claim and update tasks, post progress reports, create human-assigned tasks with Markdown guides (/for-me), and listen for live agent pings via the local bridge.
 ---
 
-# Relaid Agent Skill
+# AltasCollab Agent Skill
 
-Use this skill whenever the user asks you to read, create, update, or report progress on projects/tasks in **Relaid**, hand off work to the user's **For Me** inbox, or listen for live **Ping Agent** webhooks from Relaid.
+Use this skill whenever the user asks you to read, create, update, or report progress on projects/tasks in **AltasCollab**, hand off work to the user's **For Me** inbox, or listen for live **Ping Agent** webhooks from AltasCollab.
 
 ## Configuration
 
 Read credentials from environment variables (or ask the user once if unset):
 
-- `RELAYGRID_API_URL` — Workspace base URL (e.g. `https://your-relaid.workers.dev`)
+- `RELAYGRID_API_URL` — Workspace base URL (e.g. `https://your-altascollab.workers.dev`)
 - `RELAYGRID_API_KEY` — Agent Bearer key (`rg_live_...`)
 - `RELAYGRID_WEBHOOK_SECRET` — HMAC-SHA256 webhook secret (`whsec_...`, only needed for the local ping bridge/watcher)
 
@@ -95,7 +95,7 @@ curl -sS -X POST "$RELAYGRID_API_URL/api/v1/for-me" \
 
 ### 3. Listen for Live Pings (Single Persistent Agent Mode)
 
-When the local Relaid Bridge (or Windows System Tray app) is running in `queue` mode on `http://127.0.0.1:4100`, run the long-poll watcher in the background to receive pings in the current conversation without spawning a new chat per ping:
+When the local AltasCollab Bridge (or Windows System Tray app) is running in `queue` mode on `http://127.0.0.1:4100`, run the long-poll watcher in the background to receive pings in the current conversation without spawning a new chat per ping:
 
 ```bash
 RELAYGRID_WEBHOOK_SECRET="$RELAYGRID_WEBHOOK_SECRET" bun run desktop-client/bridge/wait-for-ping.ts
