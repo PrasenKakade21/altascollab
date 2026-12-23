@@ -8,7 +8,8 @@ import { resolve } from 'node:path';
 
 let cfg: { port?: number; webhookSecret?: string } = {};
 try {
-  cfg = JSON.parse(readFileSync(resolve(import.meta.dirname, '../tray/config.json'), 'utf8'));
+  const raw = readFileSync(resolve(import.meta.dirname, '../tray/config.json'), 'utf8');
+  cfg = JSON.parse(raw.replace(/^\uFEFF/, '')); // tolerate a BOM left by Windows editors
 } catch {}
 
 const PORT = Number(process.env.BRIDGE_PORT || cfg.port || 4100);

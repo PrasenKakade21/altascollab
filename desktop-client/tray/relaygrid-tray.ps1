@@ -26,11 +26,13 @@ function Load-Config {
         $example = Join-Path $TrayDir "config.example.json"
         if (Test-Path $example) { Copy-Item $example $ConfigPath }
     }
-    return (Get-Content $ConfigPath -Raw | ConvertFrom-Json)
+    return (Get-Content $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json)
 }
 
 function Save-Config($cfg) {
-    $cfg | ConvertTo-Json -Depth 4 | Set-Content -Path $ConfigPath -Encoding UTF8
+    # Windows PowerShell's "-Encoding UTF8" adds a BOM, which JSON.parse in wait-for-ping.ts rejects
+    $json = $cfg | ConvertTo-Json -Depth 4
+    [System.IO.File]::WriteAllText($ConfigPath, $json, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 $script:Config = Load-Config
